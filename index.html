@@ -405,8 +405,11 @@ const drvName=t=>(t.driverId&&drvById(t.driverId)?drvById(t.driverId).name:t.dri
 const baName=t=>(t.baId&&baById(t.baId)?baById(t.baId).name:t.ba)||'';
 
 /* ---------- migration (non-destructive; adds fields, never removes) ---------- */
+// a trip that was moved forward to "Bill Done" and then back must not stay marked as billed
+function staleBilledTick(t){const i=STAGES.indexOf(t.stage);return i>=0&&i<S_BILL&&!t.invoiceNo&&(Array.isArray(t.statuses)?t.statuses:[]).includes('Bill Company Done')&&(t.stageLog||[]).some(x=>STAGES.indexOf(x.s)>=S_BILL)}
 function migrateTrip(t){
   if(!Array.isArray(t.statuses))t.statuses=t.status?[t.status]:[];
+  if(staleBilledTick(t)){t.statuses=t.statuses.filter(x=>x!=='Bill Company Done');t.status=t.statuses[0]||''}
   if(t.status&&!STL[t.status]){
     if(t.status==='Reached')t.status='Unload Pending';
     else if(['Unloaded','Delivered','Completed'].includes(t.status)){const c=calc(t);t.status=(c.partyDue>0||c.transDue>0)?'Payment Pending':'Bill Done'}
@@ -524,6 +527,7 @@ function syncTicks(t){
   t.statuses=sts(t).filter(x=>!TRANSIT.includes(x));
   if(want)t.statuses.unshift(want);
   if(STAGES.indexOf(t.stage)>=S_BILL&&!t.statuses.includes('Bill Company Done'))t.statuses.push('Bill Company Done');
+  if(staleBilledTick(t))t.statuses=t.statuses.filter(x=>x!=='Bill Company Done');
   t.status=t.statuses[0]||'';
   const nowW=WAITING.includes(want||'');
   if(nowW){if(want!==had||!t.waitSince)t.waitSince=todayStr()}else t.waitSince='';
