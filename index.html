@@ -642,8 +642,9 @@ function card(t){
 }
 /* operational card (Dashboard) – no money figures */
 function opCard(t){
+  const c=calc(t);
   return `<div class="card" data-id="${t.id}">
-    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}</span></div>
+    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0&&!hasSt(t,'Transporter Pending')&&!hasSt(t,'Transporter Paid'))?`<span class="chip s-Transporter-Pending">${esc(STL['Transporter Pending']||'Payment to Transporter Pending')}</span>`:''}</span></div>
     <div class="route">📍 ${esc(t.from)} → ${esc(t.to)} &nbsp;·&nbsp; 📦 ${esc(matLabel(t))}</div>
     <div class="meta">📅 ${fmtD(t.date)} &nbsp; 🏢 ${esc(cliName(t))}${drvName(t)?'<br>👤 '+esc(drvName(t)):''}</div>
     ${stageSel(t)}
