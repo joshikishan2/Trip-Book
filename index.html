@@ -1286,7 +1286,7 @@ function payMsg(t,c){
 function sendWA(id){
   const t=trips.find(x=>x.id===id);if(!t)return;
   const c=calc(t);
-  const msg0=hasSt(t,'Transporter Paid')?payMsg(t,c):null;
+  const msg0=(hasSt(t,'Transporter Paid')||(c.transDue===0&&num(t.paidAmt)>0))?payMsg(t,c):null;
   const msg=msg0||`🚛 *TRIP DETAILS*\n📅 Loading: ${fmtD(t.date)}\n🚚 Vehicle: *${t.vehicle}*\n${t.omc?'🛢 OMC: '+t.omc+'\n':''}📍 From: ${t.from}\n🏁 To: ${t.to}\n🏢 Company: ${cliName(t)}\n📦 Material: ${matLabel(t)}${t.lr?'\n🧾 LR/Invoice No: '+t.lr:''}`+
     (c.pd?`\n✅ Paid so far: ₹${Math.round(c.pd).toLocaleString('en-IN')}${t.paidRef?' (Ref: '+t.paidRef+')':''}\n⏳ Balance: ₹${Math.round(c.transDue).toLocaleString('en-IN')}`:'')+
     (t.remarks?`\n📝 ${t.remarks}`:'')+`\n\nThanks 🙏`;
