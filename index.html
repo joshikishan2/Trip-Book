@@ -913,7 +913,8 @@ function mSet(){
    '<label>Prefix</label><input id="sr-p" value="'+esc(s.prefix)+'"><label>Last used number in FY '+fy+'</label><input id="sr-l" type="number" inputmode="numeric" min="0" value="'+(s.counters[fy]||0)+'">'+
    '<div class="note">Next invoice will be <b>'+esc(nextNo(todayStr()))+'</b></div><button class="big addbtn" id="sr-save" type="button">💾 Save Series</button></div>'+
   '<div class="mc"><h3>📤 Export (Excel / CSV)</h3><div class="row2"><div><label style="margin-top:0">From</label><input id="x-from" type="date"></div><div><label style="margin-top:0">To</label><input id="x-to" type="date"></div></div>'+
-   '<button class="big" id="x-xls">📊 Excel (.xlsx) — Save / Send</button><button class="big alt" id="x-csv">📄 CSV (for Google Sheets) — Save / Send</button><button class="big alt" id="x-share">⬇ Direct download Excel (if above doesn\'t work)</button><p class="note">Tap Excel or CSV and your phone\'s Share menu opens — choose "Drive" or "Files" to save it, or "WhatsApp"/"Gmail" to send it.</p></div>'+
+   '<button class="big" id="x-xls">📊 Excel (.xlsx) — Save / Send</button><button class="big alt" id="x-csv">📄 CSV (for Google Sheets) — Save / Send</button><button class="big alt" id="x-share">⬇ Direct download Excel (if above doesn\'t work)</button><p class="note">Tap Excel or CSV and your phone\'s Share menu opens — choose "Drive" or "Files" to save it, or "WhatsApp"/"Gmail" to send it.</p>'+
+   '<label>📒 Party-wise Ledger (uses the From / To dates above)</label><select id="lg-k"><option value="co">Company wise</option><option value="tr">Transporter wise</option><option value="ba">B.A wise</option><option value="term">Terminal wise</option><option value="from">From (place) wise</option><option value="tt">TT (vehicle) wise</option></select><select id="lg-p" style="margin-top:8px"></select><button class="big" id="lg-go" type="button">📒 Download Ledger (Excel)</button></div>'+
   '<div class="mc"><h3>💾 Backup / Restore</h3><button class="big alt" id="b-save" style="margin-top:0">⬇ Save Backup (JSON)</button><button class="big alt" id="b-load">⬆ Restore Backup</button><input type="file" id="b-file" accept=".json,application/json" style="display:none"><button class="big alt" id="b-pre">⬇ Save pre-upgrade safety copy</button>'+
    '<p class="note">⚠ Data is stored only in this phone\'s browser. Take a backup weekly and save it on WhatsApp/Drive. Backup includes trips, clients, drivers, B.A, bank ledger, invoices and master lists.</p><p class="note" id="stor"></p></div>';
   const d=new Date();$('#x-from').value=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-01';$('#x-to').value=todayStr();
@@ -931,6 +932,9 @@ function mSet(){
     if(n<mx)return toast('⚠ An invoice numbered '+pad3(mx)+' already exists in '+fy+'. Number cannot go below it.');
     db.settings.series.prefix=p;db.settings.series.counters[fy]=n;saveDB();toast('✅ Series saved');renderMaster();
   };
+  {const fillP=()=>{const k=$('#lg-k').value,ks=[...new Set(trips.map(t=>ledKey(t,k)))].sort((a,b)=>a.localeCompare(b));$('#lg-p').innerHTML='<option value="">All</option>'+ks.map(x=>'<option>'+esc(x)+'</option>').join('')};
+   fillP();$('#lg-k').onchange=fillP;
+   $('#lg-go').onclick=()=>{const k=$('#lg-k').value,p=$('#lg-p').value,bk=ledgerBook(k,p);if(!bk)return toast('No trips for this selection');saveFile(bk,'TripBook_Ledger_'+k+(p?'_'+p.replace(/[^A-Za-z0-9]+/g,'_'):'_All')+'_'+stamp()+'.xlsx',XMIME)}}
   $('#x-xls').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');saveFile(makeXLSX(l),'TripBook_'+stamp()+'.xlsx',XMIME)};
   $('#x-csv').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');saveFile(makeCSV(l),'TripBook_'+stamp()+'.csv','text/csv')};
   $('#x-share').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');download(makeXLSX(l),'TripBook_'+stamp()+'.xlsx')};
@@ -1038,6 +1042,37 @@ function makeXLSX(list){
     sheets.push({name:'TDS Details',head:['Financial Year','Date','Client','Vehicle','Route','Invoice No.','Ref / UTR','TDS (₹)'],rows:ents.map(e=>[e.fy,fmtD(e.date),e.client,e.veh,e.route,e.inv,e.ref,e.amt]),w:20});
   }
   return makeBook(sheets);
+}
+/* ---------- Party-wise ledger (Excel) ---------- */
+function ledKey(t,k){
+  const v=k==='co'?cliName(t):k==='tr'?t.tname:k==='ba'?(t.tripSource==='BA'?t.ba:'Direct (no B.A)'):k==='term'?t.from:k==='from'?(master.termPlace[t.from]||t.from):t.vehicle;
+  return String(v||'(not set)').trim()||'(not set)';
+}
+function ledgerBook(k,party){
+  const f=($('#x-from')||{}).value||'',to=($('#x-to')||{}).value||'';
+  const sel=trips.filter(t=>(!party||ledKey(t,k)===party));
+  const inR=sel.filter(t=>(!f||t.date>=f)&&(!to||t.date<=to)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const before=f?sel.filter(t=>t.date<f):[];
+  const keys=[...new Set([...inR,...before].map(t=>ledKey(t,k)))].sort((a,b)=>a.localeCompare(b));
+  if(!inR.length&&!before.length)return null;
+  const LH=['Date','Company','Vehicle','Transporter','B.A','Terminal','To','Material/Qty','Invoice No.','Freight','GST','Billed (Freight+GST)','Commission','Received','TDS','Client balance','Transporter payable','Paid to transporter','Transporter balance','Running client balance','Running transporter balance'];
+  const NUM=[9,10,11,12,13,14,15,16,17,18];
+  const ledRows=[],sumRows=[];
+  keys.forEach(key=>{
+    const L=inR.filter(t=>ledKey(t,k)===key),B=before.filter(t=>ledKey(t,k)===key);
+    const oc=r2(B.reduce((s,t)=>s+calc(t).partyDue,0)),ot=r2(B.reduce((s,t)=>s+calc(t).transDue,0));
+    let rc=oc,rt=ot;const tot=new Array(LH.length).fill(0);
+    const h=new Array(LH.length).fill('');h[0]=key;h._b=1;ledRows.push(h);
+    if(f&&B.length){const o=new Array(LH.length).fill('');o[0]='Opening';o[1]='Balance before '+fmtD(f);o[15]=oc;o[18]=ot;o[19]=oc;o[20]=ot;ledRows.push(o)}
+    L.forEach(t=>{const c=calc(t);rc=r2(rc+c.partyDue);rt=r2(rt+c.transDue);
+      const r=[fmtD(t.date),cliName(t),t.vehicle,t.tname,t.tripSource==='BA'?t.ba:'',t.from,t.to,matLabel(t),t.invoiceNo||'',c.fr,c.tax,c.gross,c.cm,c.rc,c.td,c.partyDue,c.transGross,c.pd,c.transDue,rc,rt];
+      NUM.forEach(i=>tot[i]=r2(tot[i]+(+r[i]||0)));ledRows.push(r)});
+    const tr=new Array(LH.length).fill('');tr[0]='Total – '+key;NUM.forEach(i=>tr[i]=tot[i]);tr[19]=rc;tr[20]=rt;tr._b=1;ledRows.push(tr,new Array(LH.length).fill(''));
+    sumRows.push([key,L.length,tot[9],tot[10],tot[11],tot[12],tot[13],tot[14],rc,tot[17],rt]);
+  });
+  const SH=[{co:'Company wise',tr:'Transporter wise',ba:'B.A wise',term:'Terminal wise',from:'From (place) wise',tt:'TT (vehicle) wise'}[k],'Trips','Freight','GST','Billed','Commission','Received','TDS','Client balance (incl. opening)','Paid to transporter','Transporter balance (incl. opening)'];
+  const tt=new Array(SH.length).fill('');tt[0]='TOTAL';tt._b=1;[1,2,3,4,5,6,7,8,9,10].forEach(i=>tt[i]=r2(sumRows.reduce((s,a)=>s+(+a[i]||0),0)));
+  return makeBook([{name:'Summary',head:SH,rows:[...sumRows,tt],w:20},{name:'Ledger',head:LH,rows:ledRows,w:16}]);
 }
 /* ---------- TDS: financial-year & client wise ---------- */
 function tdsEntries(){
@@ -2024,7 +2059,7 @@ function renderAna(){
 
 init();
 show('home');
-window.__tb={makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
+window.__tb={ledgerBook,ledKey,makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
 })();
 </script>
 </body>
