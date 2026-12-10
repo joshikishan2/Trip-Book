@@ -372,6 +372,8 @@ function loadDB(){
   db.settings.firm=Object.assign(ds.firm,(s.settings&&s.settings.firm)||{});
   db.settings.series=Object.assign(ds.series,(s.settings&&s.settings.series)||{});
   ['clients','drivers','bas','ledger','invoices'].forEach(k=>{if(!Array.isArray(db[k]))db[k]=[]});
+  if(!db.settings.gstOver||typeof db.settings.gstOver!=='object')db.settings.gstOver={};
+  if(!db.settings.gstSeeded){db.settings.gstSeeded=true;if(db.settings.gstOver['2026-11']===undefined)db.settings.gstOver['2026-11']=57334}   // November GST payable entered by the owner (includes earlier bills made outside the app)
   if(!db.settings.openSet&&['2026-10-01','2026-11-15'].includes(db.settings.ledgerStart))db.settings.ledgerStart='2026-09-15'; // opening balance not entered yet: start ledger on 15 Sep
 }
 function loadAll(){trips=rd(KEY,[]);if(!Array.isArray(trips))trips=[];loadDB();loadMaster()}
@@ -1404,12 +1406,22 @@ function renderAcc(){
    ms.map(m=>{const co=r2(trips.filter(t=>(t.date||'').startsWith(m)).reduce((s,t)=>s+num(t.comm),0));const lm=L.filter(r=>r.date.startsWith(m));const f=ty=>r2(lm.filter(r=>r.type===ty).reduce((s,r)=>s+r.amt,0));const w=f('wd');
      return '<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(co)+'</td><td class="r">'+inr(f('recv'))+'</td><td class="r">'+inr(f('paid'))+'</td><td class="r">'+inr(w)+'</td><td class="r '+(co-w<0?'red':'')+'">'+inr(co-w)+'</td></tr>'}).join('')+'</table></div><div class="note">Date-wise entries are in the Bank Ledger above.</div></div>';
   {const invM=t=>{const iv=t.invoiceNo&&(db.invoices.find(i=>i.id===t.invoiceId&&i.status!=='cancelled'));const d=(iv&&iv.date)||(t.invoiceNo&&t.billedOn)||t.date||'';return d.slice(0,7)};
-   const gm=[...new Set(trips.filter(t=>t.date).flatMap(t=>[t.date.slice(0,7),invM(t)]).filter(Boolean))].sort();let cf=0,rows=[],tot=0;
+   const OV=db.settings.gstOver||{},GP=db.ledger.filter(e=>e.gst&&e.gstMonth);
+   const pendG=t=>{if(!t.invoiceId||!t.invoiceNo||t.taxMode!=='GST')return 0;const c=calc(t);return c.gross>0?r2(c.partyDue*c.tax/c.gross):0};
+   const gm=[...new Set([...trips.filter(t=>t.date).flatMap(t=>[t.date.slice(0,7),invM(t)]),...Object.keys(OV),...GP.map(e=>e.gstMonth)].filter(Boolean))].sort();let cf=0,rows=[],tot=0,totPaid=0;
    gm.forEach(m=>{const pt=trips.filter(t=>(t.date||'').startsWith(m)),cs=pt.map(calc);
     const o=r2(trips.filter(t=>t.taxMode==='GST'&&invM(t)===m).reduce((s,t)=>s+calc(t).tax,0)),i2=r2(cs.reduce((s,c)=>s+c.transGst,0)),rc=r2(cs.reduce((s,c)=>s+c.rcmTax,0));
-    const n=r2(o-i2-rc-cf),pay=r2(Math.max(0,n)+rc);cf=Math.max(0,r2(-n));tot+=pay;
-    rows.push('<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(o)+'</td><td class="r">'+inr(i2)+'</td><td class="r red"><b>'+inr(pay)+'</b></td></tr>')});
-   if(rows.length)h+='<div class="mc"><h3>🧮 GST Payable – Month-wise (estimate)</h3><div class="scroll"><table class="t"><tr><th>Month</th><th class="r">GST charged</th><th class="r">Less: transporter GST</th><th class="r">Payable</th></tr>'+rows.reverse().join('')+'</table></div><div class="note">GST charged is counted in the month of the bill date (trips not yet billed: trip month). Transporter GST is counted in the trip month. Payable = GST charged − GST on transporter bills (RCM tax you pay to govt is included). Extra credit carries to the next month'+(cf>0?' (credit carried now: '+inr2(cf)+')':'')+'. Estimate only — your CA confirms the return.</div></div>'}
+    const n=r2(o-i2-rc-cf);let pay=r2(Math.max(0,n)+rc);const ov=OV[m]!==undefined&&OV[m]!==null&&OV[m]!=='';
+    if(ov){pay=r2(num(OV[m]));cf=0}else cf=Math.max(0,r2(-n));
+    const pd=r2(GP.filter(e=>e.gstMonth===m).reduce((s,e)=>s+num(e.amt),0)),pc=r2(trips.filter(t=>invM(t)===m).reduce((s,t)=>s+pendG(t),0));
+    tot+=pay;totPaid+=pd;
+    rows.push('<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(o)+'</td><td class="r">'+inr(i2)+'</td><td class="r red"><b>'+inr(pay)+'</b>'+(ov?' ✎':'')+'</td><td class="r grn">'+(pd?inr(pd):'–')+'</td><td class="r">'+(pc?inr(pc):'–')+'</td></tr>')});
+   const pendAll=r2(trips.reduce((s,t)=>s+pendG(t),0)),bal=r2(tot-totPaid);
+   if(rows.length)h+='<div class="mc"><h3>🧮 GST Payable – Month-wise</h3><div class="scroll"><table class="t"><tr><th>Month</th><th class="r">GST charged</th><th class="r">Less: transporter GST</th><th class="r">Payable</th><th class="r">GST paid</th><th class="r">Not yet collected</th></tr>'+rows.reverse().join('')+'</table></div>'+
+    '<div class="kv"><span>Total GST payable</span><b>'+inr2(tot)+'</b></div><div class="kv"><span>GST paid (challan)</span><b class="grn">'+inr2(totPaid)+'</b></div><div class="kv"><span>'+(bal>=0?'GST still to pay':'GST paid in advance')+'</span><b class="'+(bal>0?'red':'')+'">'+inr2(Math.abs(bal))+'</b></div><div class="kv"><span>GST collection pending (on unpaid bills)</span><b class="red">'+inr2(pendAll)+'</b></div>'+
+    '<div class="row2" style="margin-top:8px"><button type="button" class="big" data-aa="gpay" style="height:44px">＋ GST paid</button><button type="button" class="big gry" data-aa="gset" style="height:44px">✏ Set month payable</button></div>'+
+    (GP.length?'<div class="note" style="margin-top:8px"><b>GST payments recorded</b></div>'+GP.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(e=>'<button type="button" class="bk" data-aa="gpay" data-id="'+e.id+'">'+fmtD(e.date)+' · for '+monLabel(e.gstMonth)+' · <b>'+inr2(e.amt)+'</b>'+(e.ref?' · '+esc(e.ref):'')+'</button>').join(''):'')+
+    '<div class="note">GST charged is counted in the month of the bill date (trips not yet billed: trip month). Transporter GST is counted in the trip month. ✎ = payable entered by you for that month (replaces the calculated figure). GST paid is also deducted in the Bank Ledger. “Not yet collected” = GST part of unpaid bills. Estimate only — your CA confirms the return.</div></div>'}
   $('#a-body').innerHTML=h;
 }
 $('#a-per').addEventListener('change',()=>{aPer=$('#a-per').value;renderAcc()});
@@ -1424,7 +1436,41 @@ $('#v-acc').addEventListener('click',e=>{
   else if(a==='oth')manualModal(null,'recv');
   else if(a==='led')editLedger(b.dataset.id);
   else if(a==='out')outModal(b.dataset.ty,b.dataset.k);
+  else if(a==='gpay')gstPayModal(b.dataset.id);
+  else if(a==='gset')gstSetModal();
 });
+function gstPayModal(id){
+  const e=id?db.ledger.find(x=>x.id===id):null;
+  const pm=(()=>{const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-1);return d.getFullYear()+'-'+pad(d.getMonth()+1)})();
+  modal('<h3>'+(e?'✏ GST paid':'➕ GST paid')+'</h3><label>Payment date</label><input id="g-d" type="date" value="'+(e?e.date:todayStr())+'"><label>GST of month</label><input id="g-m" type="month" value="'+(e?e.gstMonth:pm)+'"><label>Amount paid ₹</label><input id="g-a" type="number" inputmode="decimal" value="'+(e?e.amt:'')+'"><label>Challan / Ref no.</label><input id="g-r" value="'+esc(e?e.ref||'':'')+'" placeholder="CPIN / reference">'+
+   '<div class="note">This payment is also deducted in the Bank Ledger'+(e?'':' (if the date is on or after the ledger start date)')+'.</div>'+
+   '<div class="row2"><button class="big gry" id="g-no" style="margin-top:12px">Cancel</button><button class="big" id="g-ok" style="margin-top:12px">Save</button></div>'+(e?'<button class="big" id="g-del" style="background:var(--red);height:46px;margin-top:10px">🗑 Delete</button>':''),m=>{
+    m.querySelector('#g-no').onclick=closeModal;
+    m.querySelector('#g-ok').onclick=()=>{
+      const d=m.querySelector('#g-d').value,gm=m.querySelector('#g-m').value,a=r2(num(m.querySelector('#g-a').value)),ref=m.querySelector('#g-r').value.trim();
+      if(!d)return toast('Pick the payment date');if(!gm)return toast('Pick the GST month');if(!(a>0))return toast('Enter an amount');
+      const o={type:'paid',date:d,amt:a,remarks:'GST paid for '+monLabel(gm)+(ref?' · '+ref:''),gst:true,gstMonth:gm,ref};
+      if(e)Object.assign(e,o);else db.ledger.push(Object.assign({id:'L'+uid(),created:Date.now()},o));
+      saveDB();closeModal();toast('✅ Saved');renderAcc();
+    };
+    const dl=m.querySelector('#g-del');if(dl)dl.onclick=()=>ask('Delete this GST payment? It is removed from the Bank Ledger too.','Delete',()=>{db.ledger=db.ledger.filter(x=>x.id!==id);saveDB();renderAcc()},true);
+  });
+}
+function gstSetModal(){
+  const OV=db.settings.gstOver;
+  modal('<h3>✏ Set month payable</h3><div class="note" style="margin:0">Enter the actual GST payable for a month. It replaces the calculated figure for that month. Leave the amount empty to go back to the calculated figure.</div><label>Month</label><input id="s-m" type="month" value="'+(Object.keys(OV)[0]||todayStr().slice(0,7))+'"><label>GST payable ₹</label><input id="s-a" type="number" inputmode="decimal">'+
+   '<div class="row2"><button class="big gry" id="s-no" style="margin-top:12px">Cancel</button><button class="big" id="s-ok" style="margin-top:12px">Save</button></div>',m=>{
+    const fill=()=>{const v=OV[m.querySelector('#s-m').value];m.querySelector('#s-a').value=v!==undefined?v:''};
+    fill();m.querySelector('#s-m').addEventListener('change',fill);
+    m.querySelector('#s-no').onclick=closeModal;
+    m.querySelector('#s-ok').onclick=()=>{
+      const mo=m.querySelector('#s-m').value,v=m.querySelector('#s-a').value;
+      if(!mo)return toast('Pick the month');
+      if(v==='')delete OV[mo];else OV[mo]=r2(num(v));
+      saveDB();closeModal();toast('✅ Saved');renderAcc();
+    };
+  });
+}
 function openingModal(){
   const s=db.settings;
   modal('<h3>🏦 Opening Bank Balance</h3><div class="note" style="margin:0">The bank balance at the start of the ledger. Ledger entries start from this date.</div><label>Ledger starts on</label><input id="o-d" type="date" value="'+s.ledgerStart+'"><label>Opening balance ₹</label><input id="o-a" type="number" inputmode="decimal" value="'+(s.openSet?s.openAmt:'')+'" placeholder="0"><div class="row2"><button class="big gry" id="o-no" style="margin-top:16px">Cancel</button><button class="big" id="o-ok" style="margin-top:16px">Save</button></div>',m=>{
