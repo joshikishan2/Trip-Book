@@ -1415,13 +1415,13 @@ function renderAcc(){
     if(ov){pay=r2(num(OV[m]));cf=0}else cf=Math.max(0,r2(-n));
     const pd=r2(GP.filter(e=>e.gstMonth===m).reduce((s,e)=>s+num(e.amt),0)),pc=r2(trips.filter(t=>invM(t)===m).reduce((s,t)=>s+pendG(t),0));
     tot+=pay;totPaid+=pd;
-    rows.push('<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(o)+'</td><td class="r">'+inr(i2)+'</td><td class="r red"><b>'+inr(pay)+'</b>'+(ov?' ✎':'')+'</td><td class="r grn">'+(pd?inr(pd):'–')+'</td><td class="r">'+(pc?inr(pc):'–')+'</td></tr>')});
+    rows.push('<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(ov?pay:o)+'</td><td class="r">'+inr(ov?0:i2)+'</td><td class="r red"><b>'+inr(pay)+'</b>'+(ov?' ✎':'')+'</td><td class="r grn">'+(pd?inr(pd):'–')+'</td><td class="r">'+(pc?inr(pc):'–')+'</td></tr>')});
    const pendAll=r2(trips.reduce((s,t)=>s+pendG(t),0)),bal=r2(tot-totPaid);
    if(rows.length)h+='<div class="mc"><h3>🧮 GST Payable – Month-wise</h3><div class="scroll"><table class="t"><tr><th>Month</th><th class="r">GST charged</th><th class="r">Less: transporter GST</th><th class="r">Payable</th><th class="r">GST paid</th><th class="r">Not yet collected</th></tr>'+rows.reverse().join('')+'</table></div>'+
     '<div class="kv"><span>Total GST payable</span><b>'+inr2(tot)+'</b></div><div class="kv"><span>GST paid (challan)</span><b class="grn">'+inr2(totPaid)+'</b></div><div class="kv"><span>'+(bal>=0?'GST still to pay':'GST paid in advance')+'</span><b class="'+(bal>0?'red':'')+'">'+inr2(Math.abs(bal))+'</b></div><div class="kv"><span>GST collection pending (on unpaid bills)</span><b class="red">'+inr2(pendAll)+'</b></div>'+
     '<div class="row2" style="margin-top:8px"><button type="button" class="big" data-aa="gpay" style="height:44px">＋ GST paid</button><button type="button" class="big gry" data-aa="gset" style="height:44px">✏ Set month payable</button></div>'+
     (GP.length?'<div class="note" style="margin-top:8px"><b>GST payments recorded</b></div>'+GP.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(e=>'<button type="button" class="bk" data-aa="gpay" data-id="'+e.id+'">'+fmtD(e.date)+' · for '+monLabel(e.gstMonth)+' · <b>'+inr2(e.amt)+'</b>'+(e.ref?' · '+esc(e.ref):'')+'</button>').join(''):'')+
-    '<div class="note">GST charged is counted in the month of the bill date (trips not yet billed: trip month). Transporter GST is counted in the trip month. ✎ = payable entered by you for that month (replaces the calculated figure). GST paid is also deducted in the Bank Ledger. “Not yet collected” = GST part of unpaid bills. Estimate only — your CA confirms the return.</div></div>'}
+    '<div class="note">GST charged is counted in the month of the bill date (trips not yet billed: trip month). Transporter GST is counted in the trip month. ✎ = payable entered by you for that month (GST charged then shows the same figure; it replaces the calculated figures). GST paid is also deducted in the Bank Ledger. “Not yet collected” = GST part of unpaid bills. Estimate only — your CA confirms the return.</div></div>'}
   $('#a-body').innerHTML=h;
 }
 $('#a-per').addEventListener('change',()=>{aPer=$('#a-per').value;renderAcc()});
