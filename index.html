@@ -1999,6 +1999,28 @@ function renderAna(){
    '<div class="kv"><span>Payments received (bank ledger)</span><b class="grn">'+inr(lsum('recv'))+'</b></div><div class="kv"><span>Payments made (bank ledger)</span><b>'+inr(lsum('paid'))+'</b></div>'+
    '<div class="kv"><span>Outstanding from clients (these trips)</span><b class="red">'+inr(P.reduce((s,t)=>s+calc(t).partyDue,0))+'</b></div><div class="kv"><span>Outstanding to transporters (these trips)</span><b class="red">'+inr(P.reduce((s,t)=>s+calc(t).transDue,0))+'</b></div></div>';
   const tbl=(title,head,rowsH)=>'<div class="mc"><h3>'+title+'</h3><div class="scroll"><table class="t"><tr>'+head.map((x,i)=>'<th'+(i?' class="r"':'')+'>'+x+'</th>').join('')+'</tr>'+(rowsH||'<tr><td colspan="'+head.length+'">No data</td></tr>')+'</table></div></div>';
+  {const cs=P.map(calc),sf=f=>r2(P.reduce((a,t,i)=>a+f(t,cs[i]),0));
+   const tFr=sf((t,c)=>c.fr),tGst=sf((t,c)=>t.taxMode==='GST'?c.tax:0),tGross=sf((t,c)=>c.gross),tComm=sf((t,c)=>c.cm);
+   const bFr=sf((t,c)=>t.invoiceNo?c.fr:0),gFr=sf((t,c)=>t.taxMode==='GST'?c.fr:0);
+   h+='<div class="mc"><h3>💹 Turnover – '+esc(label)+'</h3>'+
+    '<div class="kv"><span><b>Turnover (freight, excl. GST)</b></span><b>'+inr2(tFr)+'</b></div>'+
+    '<div class="kv"><span>GST charged on it</span><b>'+inr2(tGst)+'</b></div>'+
+    '<div class="kv"><span>Total billing incl. GST</span><b>'+inr2(tGross)+'</b></div>'+
+    '<div class="kv"><span>Commission earned</span><b class="grn">'+inr2(tComm)+'</b></div>'+
+    '<div class="kv"><span>Commission % of turnover</span><b>'+(tFr>0?(tComm*100/tFr).toFixed(2)+'%':'–')+'</b></div>'+
+    '<div class="kv"><span>Turnover already billed (bill no. made)</span><b>'+inr2(bFr)+'</b></div>'+
+    '<div class="kv"><span>Turnover not yet billed</span><b class="red">'+inr2(r2(tFr-bFr))+'</b></div>'+
+    '<div class="kv"><span>On GST bills</span><b>'+inr2(gFr)+'</b></div>'+
+    '<div class="kv"><span>On RCM / No-GST trips</span><b>'+inr2(r2(tFr-gFr))+'</b></div>'+
+    '<div class="note">Turnover = freight billed to clients on all trips of this period (by trip date), before GST. Your commission is part of it. The GST return counts a bill in the month of its bill date — see Accounts → GST Payable.</div></div>';
+   if(nMode!=='m'&&P.length){
+    const mm={},fyT={};P.forEach((t,i)=>{const c=cs[i],m=(t.date||'').slice(0,7);if(!m)return;const M=mm[m]=mm[m]||{n:0,f:0,g:0,gr:0,c:0};M.n++;M.f+=c.fr;M.g+=t.taxMode==='GST'?c.tax:0;M.gr+=c.gross;M.c+=c.cm;
+     const y=fyOf(t.date),Y=fyT[y]=fyT[y]||{n:0,f:0,g:0,gr:0,c:0};Y.n++;Y.f+=c.fr;Y.g+=t.taxMode==='GST'?c.tax:0;Y.gr+=c.gross;Y.c+=c.cm});
+    const rw=(a,k,b)=>'<tr><td>'+(b?'<b>'+a+'</b>':a)+'</td><td class="r">'+k.n+'</td><td class="r">'+inr(k.f)+'</td><td class="r">'+inr(k.g)+'</td><td class="r">'+inr(k.gr)+'</td><td class="r">'+inr(k.c)+'</td></tr>';
+    const hd=['Month','Trips','Turnover','GST','Billing incl. GST','Commission'];
+    h+=tbl('📅 Turnover – Month-wise',hd,Object.keys(mm).sort().reverse().map(m=>rw(monLabel(m),mm[m])).join(''));
+    if(Object.keys(fyT).length)h+=tbl('🗓 Turnover – Financial Year',['FY'].concat(hd.slice(1)),Object.keys(fyT).sort().reverse().map(y=>rw('FY '+y,fyT[y],1)).join(''));
+   }}
   {const AE=tdsEntries(),V=window.nTdsView||'fy',fys=[...new Set(AE.map(e=>e.fy))].sort().reverse();
    let FY=window.nTdsFY||'';if(FY&&!fys.includes(FY))FY='';
    const E=(V==='fy'||!FY)?AE:AE.filter(e=>e.fy===FY);
