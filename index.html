@@ -621,7 +621,7 @@ function card(t){
   const wd=isWaiting(t)?daysSince(t.waitSince):-1, wover=wd>=0&&wd>=limitFor(t);
   const refs=(t.recvRef?'🔖 Received ref: '+esc(t.recvRef)+'<br>':'')+(t.paidRef?'🔖 Paid ref: '+esc(t.paidRef)+'<br>':'');
   return `<div class="card" data-id="${t.id}">
-    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${sts(t).filter(k=>['Bill Done','Transporter Pending','Transporter Paid'].includes(k)).map(k=>`<span class="chip s-${k.replace(/ /g,'-')}">${esc(STL[k]||k)}</span>`).join('')}${(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0&&!hasSt(t,'Transporter Pending')&&!hasSt(t,'Transporter Paid'))?`<span class="chip s-Transporter-Pending">${esc(STL['Transporter Pending']||'Payment to Transporter Pending')}</span>`:''}</span></div>
+    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${tpChips(t,c)}</span></div>
     <div class="route">📍 ${esc(t.from)} → ${esc(t.to)} &nbsp;·&nbsp; 📦 ${esc(matLabel(t))}${t.omc?' &nbsp;·&nbsp; 🛢 '+esc(t.omc):''}</div>
     ${tagRow(t)}
     ${t.qty&&t.frRate!=null?`<div class="meta">${fmtQ(t.qty)} MT × ₹${fmtQ(t.frRate)} freight · ₹${fmtQ(t.commRate)} commission per MT</div>`:''}
@@ -640,11 +640,22 @@ function card(t){
     <div class="acts"><button class="wa" data-a="wa">WhatsApp</button><button class="ed" data-a="ed">✏ Edit</button><button class="dl" data-a="dl">🗑</button></div>
   </div>`;
 }
+/* transporter-payment chips: follow the real payment amounts (manual ticks only shown while the amounts do not say otherwise) */
+function tpChips(t,c){
+  const ch=k=>`<span class="chip s-${k.replace(/ /g,'-')}">${esc(STL[k]||k)}</span>`;
+  const paid=c.transDue===0&&num(t.paidAmt)>0;
+  let o=sts(t).includes('Bill Done')?ch('Bill Done'):'';
+  if(paid)return o+ch('Transporter Paid');
+  const man=sts(t).filter(k=>k==='Transporter Pending'||k==='Transporter Paid');
+  if(man.length)return o+man.map(ch).join('');
+  if(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0)o+=ch('Transporter Pending');
+  return o;
+}
 /* operational card (Dashboard) – no money figures */
 function opCard(t){
   const c=calc(t);
   return `<div class="card" data-id="${t.id}">
-    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0&&!hasSt(t,'Transporter Pending')&&!hasSt(t,'Transporter Paid'))?`<span class="chip s-Transporter-Pending">${esc(STL['Transporter Pending']||'Payment to Transporter Pending')}</span>`:''}</span></div>
+    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${tpChips(t,c)}</span></div>
     <div class="route">📍 ${esc(t.from)} → ${esc(t.to)} &nbsp;·&nbsp; 📦 ${esc(matLabel(t))}</div>
     <div class="meta">📅 ${fmtD(t.date)} &nbsp; 🏢 ${esc(cliName(t))}${drvName(t)?'<br>👤 '+esc(drvName(t)):''}</div>
     ${stageSel(t)}
