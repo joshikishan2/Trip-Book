@@ -655,8 +655,7 @@ function tpChips(t,c,stageShown){
   const paid=c.transDue===0&&num(t.paidAmt)>0;
   if(paid)return ch('Transporter Paid');
   if(stageShown&&t.stage===STAGES[S_TP])return '';   // the stage chip already says "Payment to Transporter Pending"
-  const man=sts(t).filter(k=>k==='Transporter Pending'||k==='Transporter Paid');
-  if(man.length)return man.map(ch).join('');
+  if(sts(t).includes('Transporter Pending'))return ch('Transporter Pending');
   if(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0)return ch('Transporter Pending');
   return billDone?ch('Bill Done'):'';
 }
@@ -1295,6 +1294,7 @@ $('#t-save').onclick=()=>{
   if($('#t-tds').checked&&sumA(recvs)>r2(gr-tdsExp(fr))+1&&(isNew||sumA(recvs)>num(prevT.recvAmt)+0.005)){toast('⚠ TDS is ticked, so the client pays net of TDS. Enter the bank amount only (max '+inr(Math.max(0,r2(gr-tdsExp(fr))))+').');return}
   const tgr=fr-cm+tbGstAmt(fr-cm);
   if(sumA(paids)>tgr+0.005&&(isNew||sumA(paids)>num(prevT.paidAmt)+0.005)){toast('⚠ Paid total is more than the transporter amount ('+inr(tgr)+')');return}
+  if(!paids.length&&newSts.includes('Transporter Paid')){const k=newSts.indexOf('Transporter Paid');newSts.splice(k,1)}   // no payment left -> the Done tick goes too
   const becamePaid=newSts.includes('Transporter Paid')&&!(prevT&&hasSt(prevT,'Transporter Paid'));
   if(newSts.includes('Transporter Paid')){
     if(!paids.length){toast('⚠ Add the payment made to transporter');return}
