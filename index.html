@@ -1655,20 +1655,36 @@ function outModal(ty,key){
     let info;
     if(isR)info='Bill '+inr2(c.gross)+(c.rc>0?' · received '+inr2(c.rc):'')+(c.td>0?' · TDS '+inr2(c.td):'')+(t.invoiceNo?' · '+esc(t.invoiceNo):'');
     else info='Freight '+inr2(c.fr)+' − your commission '+inr2(c.cm)+(c.pd>0?' − already paid '+inr2(c.pd):'')+'<br>'+(fu>=due-0.5?'<span style="color:var(--g2);font-weight:700">✔ Client has paid you — safe to pay</span>':fu>0.5?'<span style="color:#9a6a00;font-weight:700">◐ Client paid you '+inr2(fu)+' of '+inr2(due)+'</span>':'<span style="color:#9a6a00;font-weight:700">⏳ Client has not paid you yet</span>');
-    return '<div class="mrow" style="align-items:flex-start"><span>'+fmtD(t.date)+' · <b>'+esc(t.vehicle)+'</b><br><small>'+esc(t.from)+' → <b>'+esc(t.to||'—')+'</b>'+(num(t.qty)>0?' · '+num(t.qty)+' MT':'')+(t.lr?' · LR '+esc(t.lr):'')+(isR&&t.tname?' · '+esc(t.tname):'')+'<br>'+info+'</small></span><span style="text-align:right;white-space:nowrap"><small>'+(isR?'To receive':'To pay')+'</small><br><b class="red">'+inr2(due)+'</b>'+(isR?'<br><button type="button" class="btn2 g" data-sp="'+t.id+'" style="margin-top:6px;padding:4px 8px;font-size:12px">✔ Already paid</button>':'')+'</span></div>'};
+    return '<div class="mrow" style="align-items:flex-start"><input type="checkbox" class="o-ck" data-id="'+t.id+'" style="width:24px;height:24px;min-width:24px;margin:6px 0 0;flex:none"><span>'+fmtD(t.date)+' · <b>'+esc(t.vehicle)+'</b><br><small>'+esc(t.from)+' → <b>'+esc(t.to||'—')+'</b>'+(num(t.qty)>0?' · '+num(t.qty)+' MT':'')+(t.lr?' · LR '+esc(t.lr):'')+(isR&&t.tname?' · '+esc(t.tname):'')+'<br>'+info+'</small></span><span style="text-align:right;white-space:nowrap"><small>'+(isR?'To receive':'To pay')+'</small><br><b class="red">'+inr2(due)+'</b>'+(isR?'<br><button type="button" class="btn2 g" data-sp="'+t.id+'" style="margin-top:6px;padding:4px 8px;font-size:12px">✔ Already paid</button>':'')+'</span></div>'};
   const clients=[...new Set(all.map(t=>cliName(t)||'—'))].sort((a,b)=>a.localeCompare(b));
   modal('<h3>'+esc(all[0]?(isR?cliName(all[0]):all[0].tname):'')+'</h3>'+
    '<select id="o-cli" style="margin-bottom:8px"><option value="">All customers ('+clients.length+')</option>'+clients.map(c=>{const x=all.filter(t=>(cliName(t)||'—')===c);return '<option value="'+esc(c)+'">'+esc(c)+' — '+x.length+' trip(s) · '+inr(r2(x.reduce((s,t)=>s+amt(t),0)))+'</option>'}).join('')+'</select>'+
    '<div id="o-list"></div><div id="o-tot"></div>'+
-   '<div class="row2"><button class="big gry" id="o-x" style="margin-top:14px">Close</button><button class="big" id="o-p" style="margin-top:14px">'+(isR?'Receive':'Pay')+'</button></div>',m=>{
+   '<div id="o-pay" style="display:none;margin-top:12px;border-top:2px solid #cfe0d6;padding-top:10px"><div class="kv"><span><b id="o-sn"></b></span><b class="red" id="o-st" style="font-size:18px"></b></div><div id="o-warn" class="note" style="margin:4px 0"></div>'+
+   '<label>Date</label><input id="o-d" type="date" value="'+todayStr()+'"><label>Ref / UTR / Cheque no.</label><input id="o-r" placeholder="UTR / reference"><label class="tog" style="margin-top:12px"><input type="checkbox" id="o-b" checked> Add to bank ledger</label>'+
+   '<button class="big" id="o-go" style="margin-top:12px"></button></div>'+
+
+   '<div class="row2"><button class="big gry" id="o-x" style="margin-top:14px">Close</button><button class="big gry" id="o-p" style="margin-top:14px">'+(isR?'Other amount / part receipt':'Other amount / part payment')+'</button></div>',m=>{
+    const S=new Set();
+    const syncG=()=>m.querySelectorAll('.o-gk').forEach(g=>{const x=all.filter(t=>(cliName(t)||'—')===g.dataset.c);g.checked=x.length>0&&x.every(t=>S.has(t.id))});
+    const picked=()=>all.filter(t=>S.has(t.id));
+    const foot=()=>{const L=picked(),tot=r2(L.reduce((s,t)=>s+amt(t),0)),P=m.querySelector('#o-pay');
+      P.style.display=L.length?'block':'none';if(!L.length)return;
+      m.querySelector('#o-sn').textContent=L.length+' trip'+(L.length>1?'s':'')+' selected';m.querySelector('#o-st').textContent=inr2(tot);
+      const un=isR?0:L.filter(t=>funded(t)<amt(t)-0.5).length;
+      m.querySelector('#o-warn').innerHTML=un?'<span style="color:#9a6a00;font-weight:700">⚠ '+un+' of these trip(s): client has not paid you in full yet</span>':'';
+      m.querySelector('#o-go').textContent=(isR?'✔ Receive ':'✔ Pay ')+inr2(tot)+' for '+L.length+' trip'+(L.length>1?'s':'');};
     const draw=()=>{
       const cv=m.querySelector('#o-cli').value,l=cv?all.filter(t=>(cliName(t)||'—')===cv):all;
       let h='';
       if(cv||clients.length<2)h=l.map(row).join('');
-      else clients.forEach(c=>{const x=l.filter(t=>(cliName(t)||'—')===c);h+='<div class="kv" style="margin-top:10px;background:#eef4f0;padding:6px 8px;border-radius:8px"><span><b>👤 '+esc(c)+'</b> · '+x.length+' trip(s)</span><b class="red">'+inr2(r2(x.reduce((s,t)=>s+amt(t),0)))+'</b></div>'+x.map(row).join('')});
+      else clients.forEach(c=>{const x=l.filter(t=>(cliName(t)||'—')===c);h+='<div class="kv" style="margin-top:10px;background:#eef4f0;padding:6px 8px;border-radius:8px"><span style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="o-gk" data-c="'+esc(c)+'" style="width:22px;height:22px;min-width:22px;margin:0"><b>👤 '+esc(c)+'</b> · '+x.length+' trip(s)</span><b class="red">'+inr2(r2(x.reduce((s,t)=>s+amt(t),0)))+'</b></div>'+x.map(row).join('')});
       m.querySelector('#o-list').innerHTML=h;
       const tot=r2(l.reduce((s,t)=>s+amt(t),0)),rd=r2(l.reduce((s,t)=>s+funded(t),0));
       m.querySelector('#o-tot').innerHTML='<div class="kv" style="margin-top:10px"><span><b>'+(isR?'Total to receive (incl. GST)':'Total to pay transporter')+(cv?' — '+esc(cv):'')+'</b></span><b class="red">'+inr2(tot)+'</b></div>'+(isR?'':'<div class="kv"><span>✔ Client has already paid you</span><b class="grn">'+inr2(rd)+'</b></div><div class="kv"><span>⏳ Client has not paid you yet</span><b>'+inr2(r2(tot-rd))+'</b></div>');
+      m.querySelectorAll('.o-ck').forEach(c=>{c.checked=S.has(c.dataset.id);c.onchange=()=>{c.checked?S.add(c.dataset.id):S.delete(c.dataset.id);syncG();foot()}});
+      m.querySelectorAll('.o-gk').forEach(g=>g.onchange=()=>{all.filter(t=>(cliName(t)||'—')===g.dataset.c).forEach(t=>g.checked?S.add(t.id):S.delete(t.id));m.querySelectorAll('.o-ck').forEach(c=>c.checked=S.has(c.dataset.id));foot()});
+      syncG();foot();
       m.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{
         const t=trips.find(x=>x.id===b.dataset.sp);if(!t)return;const due=calc(t).partyDue;
         ask('Mark <b>'+esc(t.vehicle)+'</b> ('+fmtD(t.date)+') as <b>already paid</b>?<br><br>This records <b>'+inr2(due)+'</b> as received on this trip. It is <b>not</b> added to the bank ledger (use this only if the money was already counted there or before the ledger start).','Yes, already paid',()=>{
@@ -1680,6 +1696,17 @@ function outModal(ty,key){
       });
     };
     m.querySelector('#o-cli').onchange=draw;draw();
+    m.querySelector('#o-go').onclick=()=>{
+      const L=picked();if(!L.length)return toast('Tick at least one trip');
+      const d=m.querySelector('#o-d').value,ref=m.querySelector('#o-r').value.trim(),bank=m.querySelector('#o-b').checked;
+      if(!d)return toast('Pick a date');
+      if(bank&&d<db.settings.ledgerStart)return toast('Date is before ledger start — untick "Add to bank ledger" or change the date');
+      const cu={};L.forEach(t=>cu[t.id]=amt(t));const tot=r2(L.reduce((s,t)=>s+cu[t.id],0));
+      const snap=JSON.stringify(trips);
+      if(!allocate(L,ty,tot,d,ref,bank,0,cu)){trips=JSON.parse(snap);return toast('⚠ Could not record this payment')}
+      if(!save()){trips=JSON.parse(snap);return}
+      closeModal();toast('✅ '+(isR?'Receipt':'Payment')+' of '+inr2(tot)+' saved');refreshView();
+    };
     m.querySelector('#o-x').onclick=closeModal;m.querySelector('#o-p').onclick=()=>{const cv=m.querySelector('#o-cli').value;closeModal();payModal(ty,{party:key,cli:cv||undefined})};
   });
 }
