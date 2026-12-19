@@ -86,7 +86,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--g2)}
 .mrow button.btn2{height:38px;min-width:0;font-size:13px;padding:0 10px;border-radius:8px;background:var(--blu);color:#fff}.mrow button.btn2.y{background:var(--amb)}.mrow button.btn2.r{background:var(--red)}.mrow button.btn2.g{background:var(--g2)}
 nav button{font-size:10.5px}nav button b{font-size:19px}
 .s-Stage{background:#455a64}
-.st0{background:#78909c}.st1{background:#6a1b9a}.st2{background:#8e24aa}.st3{background:#1565c0}.st4{background:#00838f}.st5{background:#ef6c00}.st6{background:#d84315}.st7{background:#2e7d32}.st8{background:#c62828}.st9{background:#1b5e20}
+.st0{background:#78909c}.st1{background:#6a1b9a}.st2{background:#8e24aa}.st3{background:#1565c0}.st4{background:#00838f}.st5{background:#ef6c00}.st6{background:#d84315}.st7{background:#2e7d32}.st8{background:#c62828}.st9{background:#1b5e20}.st10{background:#ef6c00}
 .tile{background:var(--card);border-radius:14px;padding:10px 12px;border:1.5px solid var(--bd);text-align:left;font-family:inherit;color:var(--tx)}
 .tile small{display:block;color:var(--mu);font-size:12px;line-height:1.25}
 .tile strong{font-size:24px;display:block;margin-top:2px}
@@ -388,8 +388,8 @@ try{const r=JSON.parse(localStorage.getItem('tripbook_rem')||'null');if(r&&r.loa
 const STL={'Waiting':'Waiting for Loading','Running':'Running','Unload Pending':'Unload Pending','Bill Company Done':'Bill to Company Done','Payment Pending':'Payment Pending','Bill Done':'Bill to Transporter Done','Transporter Pending':'Payment to Transporter Pending','Transporter Paid':'Payment to Transporter Done'};
 const TRANSIT=['Waiting','Running','Unload Pending'];
 const WAITING=['Waiting','Unload Pending'];
-const STAGES=['Planned','Going for Loading','Waiting for Loading','Loaded / In Transit','Reached Unloading Point','Waiting for Unloading','Currently Unloading','Unloading Completed','Bill to Company Pending','Payment Pending – Bill Done to Company','Completed'];
-const S_UC=7, S_BP=8, S_BILL=9, S_DONE=10;
+const STAGES=['Planned','Going for Loading','Waiting for Loading','Loaded / In Transit','Reached Unloading Point','Waiting for Unloading','Currently Unloading','Unloading Completed','Bill to Company Pending','Payment Pending – Bill Done to Company','Payment to Transporter Pending','Completed'];
+const S_UC=7, S_BP=8, S_BILL=9, S_TP=10, S_DONE=11;
 const stIdx=t=>STAGES.indexOf(t.stage);
 const INITIAL=['Planned','Going for Loading','Waiting for Loading'];
 const STAGE_TICK={'Waiting for Loading':'Waiting','Loaded / In Transit':'Running','Reached Unloading Point':'Unload Pending','Waiting for Unloading':'Unload Pending'};
@@ -412,6 +412,7 @@ function staleBilledTick(t){const i=STAGES.indexOf(t.stage);return i>=0&&i<S_BIL
 function migrateTrip(t){
   if(!Array.isArray(t.statuses))t.statuses=t.status?[t.status]:[];
   if(staleBilledTick(t)){t.statuses=t.statuses.filter(x=>x!=='Bill Company Done');t.status=t.statuses[0]||''}
+  try{billStageSync(t)}catch(e){}
   if(t.status&&!STL[t.status]){
     if(t.status==='Reached')t.status='Unload Pending';
     else if(['Unloaded','Delivered','Completed'].includes(t.status)){const c=calc(t);t.status=(c.partyDue>0||c.transDue>0)?'Payment Pending':'Bill Done'}
@@ -483,6 +484,13 @@ function init(){
 
 /* ---------- calculations ---------- */
 const sumA=a=>(a||[]).reduce((s,x)=>s+num(x.amt),0);
+// billed trip: client unpaid -> Payment Pending; client paid but transporter still due -> Payment to Transporter Pending; both settled -> Completed
+function billStageSync(t){
+  if(!t.invoiceId||!t.stage||STAGES.indexOf(t.stage)<S_BILL)return;
+  const c=calc(t),cp=(num(t.recvAmt)+num(t.tdsAmt))>0&&c.partyDue===0;
+  const want=!cp?STAGES[S_BILL]:c.transDue===0?STAGES[S_DONE]:STAGES[S_TP];
+  if(t.stage!==want)setStage(t,want,undefined,true);
+}
 function syncPay(t){
   t.recvAmt=r2(sumA(t.recvs));t.paidAmt=r2(sumA(t.paids));
   if(t.tdsOn||(t.tdsList||[]).some(p=>p.auto)){
@@ -496,9 +504,7 @@ function syncPay(t){
   t.recvRef=lr?lr.ref||'':'';t.paidRef=lp?lp.ref||'':'';
   if(lp)t.paidOn=lp.date||t.paidOn||'';
   // billed trip: fully paid -> Completed; if a payment is removed -> back to Payment Pending
-  if(t.invoiceId&&t.stage){const due=calc(t).partyDue;
-    if(t.stage===STAGES[S_BILL]&&(t.recvAmt+t.tdsAmt)>0&&due===0)setStage(t,STAGES[S_DONE],undefined,true);
-    else if(t.stage===STAGES[S_DONE]&&due>0)setStage(t,STAGES[S_BILL],undefined,true);}
+  billStageSync(t);
   const fr=grossOf(num(t.freight),t.taxMode),tr=num(t.freight)-num(t.comm);
   const rcT=t.recvAmt+t.tdsAmt;t.recvStatus=rcT>=fr-1&&fr>0?'Yes':rcT>0?'Partial':'No';
   t.paidStatus=t.paidAmt>=tr&&tr>0?'Yes':t.paidAmt>0?'Partial':'No';
@@ -623,7 +629,7 @@ function card(t){
   const wd=isWaiting(t)?daysSince(t.waitSince):-1, wover=wd>=0&&wd>=limitFor(t);
   const refs=(t.recvRef?'🔖 Received ref: '+esc(t.recvRef)+'<br>':'')+(t.paidRef?'🔖 Paid ref: '+esc(t.paidRef)+'<br>':'');
   return `<div class="card" data-id="${t.id}">
-    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${tpChips(t,c)}</span></div>
+    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${tpChips(t,c,true)}</span></div>
     <div class="route">📍 ${esc(t.from)} → ${esc(t.to)} &nbsp;·&nbsp; 📦 ${esc(matLabel(t))}${t.omc?' &nbsp;·&nbsp; 🛢 '+esc(t.omc):''}</div>
     ${tagRow(t)}
     ${t.qty&&t.frRate!=null?`<div class="meta">${fmtQ(t.qty)} MT × ₹${fmtQ(t.frRate)} freight · ₹${fmtQ(t.commRate)} commission per MT</div>`:''}
@@ -643,21 +649,22 @@ function card(t){
   </div>`;
 }
 /* transporter-payment chips: follow the real payment amounts (manual ticks only shown while the amounts do not say otherwise) */
-function tpChips(t,c){
+function tpChips(t,c,stageShown){
   const ch=k=>`<span class="chip s-${k.replace(/ /g,'-')}">${esc(STL[k]||k)}</span>`;
+  const billDone=sts(t).includes('Bill Done');
   const paid=c.transDue===0&&num(t.paidAmt)>0;
-  let o=sts(t).includes('Bill Done')?ch('Bill Done'):'';
-  if(paid)return o+ch('Transporter Paid');
+  if(paid)return ch('Transporter Paid');
+  if(stageShown&&t.stage===STAGES[S_TP])return '';   // the stage chip already says "Payment to Transporter Pending"
   const man=sts(t).filter(k=>k==='Transporter Pending'||k==='Transporter Paid');
-  if(man.length)return o+man.map(ch).join('');
-  if(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0)o+=ch('Transporter Pending');
-  return o;
+  if(man.length)return man.map(ch).join('');
+  if(c.partyDue===0&&num(t.recvAmt)+num(t.tdsAmt)>0&&c.transDue>0)return ch('Transporter Pending');
+  return billDone?ch('Bill Done'):'';
 }
 /* operational card (Dashboard) – no money figures */
 function opCard(t){
   const c=calc(t);
   return `<div class="card" data-id="${t.id}">
-    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${stageChip(t)}${tpChips(t,c)}</span></div>
+    <div class="top"><span class="veh">${esc(t.vehicle)}</span><span class="chips">${tpChips(t,c,false)}</span></div>
     <div class="route">📍 ${esc(t.from)} → ${esc(t.to)} &nbsp;·&nbsp; 📦 ${esc(matLabel(t))}</div>
     <div class="meta">📅 ${fmtD(t.date)} &nbsp; 🏢 ${esc(cliName(t))}${drvName(t)?'<br>👤 '+esc(drvName(t)):''}</div>
     ${stageSel(t)}
@@ -724,7 +731,7 @@ function dashTiles(){
    {k:'cu',l:'Currently unloading',n:at('Currently Unloading').length,list:at('Currently Unloading')},
    {k:'uc',l:'Unloading completed',n:at('Unloading Completed').length,list:at('Unloading Completed')},
    {k:'bp',l:'Bill to company pending',n:all.filter(bpF).length,list:all.filter(bpF)},
-   {k:'pp',l:'Payment pending (bill done)',n:at(STAGES[S_BILL]).length,list:at(STAGES[S_BILL])},
+   {k:'pp',l:'Payment pending (bill done)',n:at(STAGES[S_BILL]).length+at(STAGES[S_TP]).length,list:at(STAGES[S_BILL]).concat(at(STAGES[S_TP]))},
    {k:'done',l:'Completed',n:at(STAGES[S_DONE]).length,list:at(STAGES[S_DONE])},
    {k:'idle',l:'Idle after unloading (8h+)',n:idle.length,idle}
   ];
@@ -1568,16 +1575,21 @@ function editLedger(id){
   });
 }
 /* allocate a payment over trips (oldest first); returns false if it exceeds what is due */
-function allocate(list,kind,amt,date,ref,bank,tds){
+function allocate(list,kind,amt,date,ref,bank,tds,custom){
   tds=r2(tds||0);
   const grp='g'+uid(),k=kind==='r'?'recvs':'paids';
   let left=r2(amt+tds);const tot=left;
   const sorted=list.slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.created||0)-(b.created||0));
   const due=t=>kind==='r'?calc(t).partyDue:calc(t).transDue;
   if(left>r2(sorted.reduce((s,t)=>s+due(t),0))+0.005)return false;
+  if(custom){   // owner chose the amount for each trip
+    if(Math.abs(r2(sorted.reduce((s,t)=>s+num(custom[t.id]),0))-tot)>0.01)return false;
+    if(sorted.some(t=>num(custom[t.id])>due(t)+0.005||num(custom[t.id])<0))return false;
+  }
   sorted.forEach(t=>{
-    if(left<=0.004)return;const d=due(t);if(d<=0)return;
-    const a=r2(Math.min(d,left));left=r2(left-a);
+    const d=due(t);
+    if(custom){if(!(num(custom[t.id])>0.004))return}else{if(left<=0.004)return;if(d<=0)return}
+    const a=custom?r2(num(custom[t.id])):r2(Math.min(d,left));left=r2(left-a);
     const tp=tds>0?r2(a*tds/tot):0,cp=r2(a-tp);
     if(cp>0)t[k].push({id:uid(),date,amt:cp,ref,bank,grp});
     if(tp>0){t.tdsList=t.tdsList||[];t.tdsList.push({id:uid(),date,amt:tp,ref,bank:false,grp})}
@@ -1593,7 +1605,7 @@ function payModal(kind,fixed){
   if(!parties.length)return toast('Nothing outstanding');
   modal('<h3>'+(isR?'💰 Receive from client':'📤 Pay transporter')+'</h3><label>'+(isR?'Client':'Transporter')+'</label><select id="pm-p"></select>'+(isR?'<label>Against invoice <i>(optional)</i></label><select id="pm-i"></select>':'')+
    '<div class="note" id="pm-due" style="margin:6px 0 0"></div><label>Date</label><input id="pm-d" type="date" value="'+todayStr()+'"><label>'+(isR?'Amount received in bank ₹':'Amount ₹')+'</label><input id="pm-a" type="number" inputmode="decimal">'+(isR?'<label>TDS deducted by client ₹ <i>(optional — short amount)</i></label><input id="pm-t" type="number" inputmode="decimal" placeholder="0"><div class="note" id="pm-tn" style="margin:4px 0 0"></div>':'')+'<label>Ref / UTR / Cheque no.</label><input id="pm-r"><label class="tog" style="margin-top:12px"><input type="checkbox" id="pm-b" checked> Add to bank ledger</label>'+
-   '<div class="note">The amount is applied to the oldest unpaid trips first. Each trip keeps its own part-payment entry.</div><div class="row2"><button class="big gry" id="pm-no" style="margin-top:12px">Cancel</button><button class="big" id="pm-ok" style="margin-top:12px">Save</button></div>',m=>{
+   '<div id="pm-al"></div><div class="note">Choose which trips this payment is for. It fills the oldest trips first by default — change the amounts if needed. Each trip keeps its own part-payment entry.</div><div class="row2"><button class="big gry" id="pm-no" style="margin-top:12px">Cancel</button><button class="big" id="pm-ok" style="margin-top:12px">Save</button></div>',m=>{
     const P=m.querySelector('#pm-p');
     P.innerHTML=parties.sort((a,b)=>a.l.localeCompare(b.l)).map(x=>'<option value="'+esc(x.v)+'">'+esc(x.l)+'</option>').join('');
     if(fixed&&fixed.party)P.value=fixed.party;
@@ -1603,7 +1615,22 @@ function payModal(kind,fixed){
       const d=r2(sel().reduce((s,t)=>s+(isR?calc(t).partyDue:calc(t).transDue),0));m.querySelector('#pm-due').innerHTML='Outstanding: <b>'+inr2(d)+'</b> on '+sel().length+' trip(s)';
       if(isR){const ex=r2(sel().filter(t=>t.tdsOn).reduce((s,t)=>s+calc(t).tdsExp,0));m.querySelector('#pm-tn').textContent=ex>0?'Outstanding above is already NET of TDS ('+inr2(ex)+' auto-deducted on trips marked for TDS) — just enter what reached your bank. TDS is recorded automatically. Use this field only for TDS on other trips.':''}
     };
-    P.onchange=upd;if(isR)m.querySelector('#pm-i').onchange=upd;upd();
+    const AL=m.querySelector('#pm-al');
+    const tgt=()=>r2(num(m.querySelector('#pm-a').value)+(isR?num((m.querySelector('#pm-t')||{}).value):0));
+    const dueOf=t=>isR?calc(t).partyDue:calc(t).transDue;
+    const ordered=()=>sel().slice().sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.created||0)-(b.created||0));
+    const chosen=()=>{const o={};AL.querySelectorAll('input[data-tid]').forEach(i=>{const v=r2(num(i.value));if(v>0)o[i.dataset.tid]=v});return o};
+    const foot=()=>{const T=tgt(),A=r2(Object.values(chosen()).reduce((x,y)=>x+y,0)),R=r2(T-A);const f=AL.querySelector('#pm-alf');if(f)f.innerHTML=T>0?'Allocated <b>'+inr2(A)+'</b> of <b>'+inr2(T)+'</b> · '+(Math.abs(R)<0.01?'<span style="color:var(--g2);font-weight:700">✔ matches</span>':(R>0?'<span class="red"><b>'+inr2(R)+'</b> still to place</span>':'<span class="red"><b>'+inr2(-R)+'</b> too much</span>')):'Enter the amount above, then choose the trips.'};
+    const rend=(fill)=>{
+      const L=ordered();let left=tgt();
+      AL.innerHTML='<label>Payment is for these trips</label><div style="max-height:250px;overflow:auto;border:1px solid #dfe6e2;border-radius:10px;padding:4px 8px">'+(L.length?L.map(t=>{const d=dueOf(t),v=fill?Math.min(d,Math.max(0,left)):0;if(fill)left=r2(left-v);
+        return '<div class="mrow" style="align-items:center;gap:8px"><span style="flex:1;font-size:13px">'+fmtD(t.date)+' · <b>'+esc(t.vehicle)+'</b><br><small>'+esc(t.from)+' → '+esc(t.to||'—')+' · '+esc(cliName(t)||'')+(t.invoiceNo?' · '+esc(t.invoiceNo):'')+'<br>Due '+inr2(d)+'</small></span><input type="number" inputmode="decimal" data-tid="'+t.id+'" value="'+(v>0?r2(v):'')+'" placeholder="0" style="width:110px;margin:0"></div>'}).join(''):'<div class="note">No unpaid trips.</div>')+'</div><div class="note" id="pm-alf" style="margin:6px 0 0"></div>';
+      AL.querySelectorAll('input[data-tid]').forEach(i=>i.addEventListener('input',foot));foot();
+    };
+    const upd2=()=>{upd();rend(true)};
+    P.onchange=upd2;if(isR)m.querySelector('#pm-i').onchange=upd2;
+    m.querySelector('#pm-a').addEventListener('input',()=>rend(true));{const tE=m.querySelector('#pm-t');if(tE)tE.addEventListener('input',()=>rend(true))}
+    upd();rend(true);
     m.querySelector('#pm-no').onclick=closeModal;
     m.querySelector('#pm-ok').onclick=()=>{
       const a=r2(num(m.querySelector('#pm-a').value)),d=m.querySelector('#pm-d').value,ref=m.querySelector('#pm-r').value.trim(),bank=m.querySelector('#pm-b').checked;
@@ -1611,7 +1638,9 @@ function payModal(kind,fixed){
       if(!d)return toast('Pick a date');if(!(a>0||tds>0))return toast('Enter an amount');if(tds<0)return toast('TDS cannot be negative');
       if(bank&&d<db.settings.ledgerStart)return toast('Date is before ledger start — untick "Add to bank ledger" or change the date');
       const snap=JSON.stringify(trips);
-      if(!allocate(sel(),kind,a,d,ref,bank,tds)){trips=JSON.parse(snap);return toast('⚠ Amount is more than the outstanding')}
+      const cu=chosen(),cs=r2(Object.values(cu).reduce((x,y)=>x+y,0));
+      if(Math.abs(cs-r2(a+tds))>0.01)return toast('Trip amounts add up to '+inr2(cs)+' — they must equal '+inr2(r2(a+tds)));
+      if(!allocate(sel(),kind,a,d,ref,bank,tds,cu)){trips=JSON.parse(snap);return toast('⚠ A trip amount is more than what is due on it')}
       if(!save()){trips=JSON.parse(snap);return}
       closeModal();toast('✅ Payment saved');refreshView();
     };
