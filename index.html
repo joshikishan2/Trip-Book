@@ -145,7 +145,7 @@ table.t td.r,table.t th.r{text-align:right}
 </style>
 </head>
 <body>
-<header><h1 id="ttl">🚛 Trip Book</h1><button id="inst" style="display:none">⬇ Install</button></header>
+<header><h1 id="ttl">🚛 Trip Book</h1><button id="sync-ind" type="button" style="display:none;margin-left:auto;margin-right:8px"></button><button id="inst" style="display:none">⬇ Install</button></header>
 <main>
 
 <!-- DASHBOARD (operational only) -->
@@ -378,9 +378,9 @@ function loadDB(){
 }
 function loadAll(){trips=rd(KEY,[]);if(!Array.isArray(trips))trips=[];loadDB();loadMaster()}
 function loadMaster(){const m=rd(MKEY,null);if(m){master.veh=m.veh||[];master.trn=m.trn||[];master.term=m.term||[];master.ba=m.ba||[];master.omc=Array.isArray(m.omc)?m.omc:master.omc;master.termPlace=m.termPlace||{}}}
-const save=()=>{try{wr(KEY,trips);return true}catch(e){toast('⚠ Save failed — storage full?');return false}};
-const saveDB=()=>{try{wr(DKEY,db);return true}catch(e){toast('⚠ Save failed — storage full?');return false}};
-const saveM=()=>{try{wr(MKEY,master)}catch(e){}};
+const save=()=>{try{wr(KEY,trips);syTouch();return true}catch(e){toast('⚠ Save failed — storage full?');return false}};
+const saveDB=()=>{try{wr(DKEY,db);syTouch();return true}catch(e){toast('⚠ Save failed — storage full?');return false}};
+const saveM=()=>{try{wr(MKEY,master);syTouch()}catch(e){}};
 let rem={load:2,unl:2,b1:7,b2:10};
 try{const r=JSON.parse(localStorage.getItem('tripbook_rem')||'null');if(r&&r.load>0&&r.unl>0)rem=Object.assign(rem,r)}catch(e){}
 
@@ -921,6 +921,7 @@ function mSet(){
   '<div class="mc"><h3>📤 Export (Excel / CSV)</h3><div class="row2"><div><label style="margin-top:0">From</label><input id="x-from" type="date"></div><div><label style="margin-top:0">To</label><input id="x-to" type="date"></div></div>'+
    '<button class="big" id="x-xls">📊 Excel (.xlsx) — Save / Send</button><button class="big alt" id="x-csv">📄 CSV (for Google Sheets) — Save / Send</button><button class="big alt" id="x-share">⬇ Direct download Excel (if above doesn\'t work)</button><p class="note">Tap Excel or CSV and your phone\'s Share menu opens — choose "Drive" or "Files" to save it, or "WhatsApp"/"Gmail" to send it.</p>'+
    '<label>📒 Party-wise Ledger (uses the From / To dates above)</label><select id="lg-k"><option value="co">Company wise</option><option value="tr">Transporter wise</option><option value="ba">B.A wise</option><option value="term">Terminal wise</option><option value="from">From (place) wise</option><option value="tt">TT (vehicle) wise</option></select><select id="lg-p" style="margin-top:8px"></select><button class="big" id="lg-go" type="button">📒 Download Ledger (Excel)</button></div>'+
+  syncCardHTML()+
   '<div class="mc"><h3>💾 Backup / Restore</h3><button class="big alt" id="b-save" style="margin-top:0">⬇ Save Backup (JSON)</button><button class="big alt" id="b-load">⬆ Restore Backup</button><input type="file" id="b-file" accept=".json,application/json" style="display:none"><button class="big alt" id="b-pre">⬇ Save pre-upgrade safety copy</button>'+
    '<p class="note">⚠ Data is stored only in this phone\'s browser. Take a backup weekly and save it on WhatsApp/Drive. Backup includes trips, clients, drivers, B.A, bank ledger, invoices and master lists.</p><p class="note" id="stor"></p></div>';
   const d=new Date();$('#x-from').value=d.getFullYear()+'-'+pad(d.getMonth()+1)+'-01';$('#x-to').value=todayStr();
@@ -947,6 +948,7 @@ function mSet(){
   $('#b-save').onclick=async()=>{if(await saveFile(new Blob([JSON.stringify({app:'tripbook',v:3,trips,master,db},null,1)],{type:'application/json'}),'TripBook_backup_'+stamp()+'.json','application/json'))setBk()};
   $('#b-load').onclick=()=>$('#b-file').click();
   $('#b-file').onchange=restoreFile;
+  syncCardWire();
   $('#b-pre').onclick=()=>{const p=localStorage.getItem(PKEY);if(!p)return toast('No pre-upgrade copy exists');saveFile(new Blob([p],{type:'application/json'}),'TripBook_pre-upgrade_'+stamp()+'.json','application/json')};
 }
 function rangeTrips(){
@@ -957,29 +959,15 @@ const HEAD=['Date','Vehicle','From','To','Material/Qty','Total Freight','Commiss
 const TOT=[5,6,11,13,14,15,16];
 function rows(list){return list.map(t=>{const c=calc(t);return[fmtD(t.date),t.vehicle,t.from,t.to,matLabel(t),c.fr,c.cm,cliName(t),t.tname,t.tphone,t.recvStatus,c.rc,t.paidStatus,c.pd,c.profit,c.partyDue,c.transDue,sts(t).map(k=>STL[k]||k).join(', '),t.remarks,t.omc||'',t.recvRef||'',t.paidRef||'',baName(t),isPend(t)?'Payment Pending':'Payments Done',t.qty||'',t.frRate!=null?t.frRate:'',t.commRate!=null?t.commRate:'',t.lr||'',drvName(t),t.tripSource||'',t.taxMode||'',t.stage||'',t.invoiceNo||'']})}
 
-function restoreFile(e){
-  const f=e.target.files[0];if(!f)return;
-  const r=new FileReader();
-  r.onload=()=>{
-    try{
-      const d=JSON.parse(r.result);const arr=Array.isArray(d)?d:d.trips;
-      if(!Array.isArray(arr))throw 0;
-      const canReplace=!Array.isArray(d)&&d.app==='tripbook'&&d.db&&Array.isArray(d.db.ledger)&&Array.isArray(d.db.invoices);
-      const doReplace=()=>{
-        try{wr('tripbook_prerestore',{at:Date.now(),trips,db,master})}catch(x){return toast('⚠ Could not make a safety copy — nothing was changed')}
-        const nt=JSON.parse(JSON.stringify(d.trips)),nd=JSON.parse(JSON.stringify(d.db)),nm=d.master?JSON.parse(JSON.stringify(d.master)):master;
-        trips=nt;db=nd;master=Object.assign({veh:[],trn:[],term:[],ba:[],omc:[],termPlace:{}},nm);
-        trips.forEach(migrateTrip);trips.forEach(syncPay);
-        save();saveDB();saveM();toast('✅ Data replaced from backup ('+trips.length+' trips)');show('acc');
-      };
-      if(canReplace){
-        modal('<h3>Restore backup</h3><div style="font-size:15px;line-height:1.5;margin:8px 0 12px"><b>'+arr.length+' trips</b> and <b>'+d.db.ledger.length+' ledger entries</b> found.<br><br><b>Replace all</b> = this phone\'s data becomes exactly this backup (a safety copy of the current data is kept first). Use this for a corrected backup.<br><br><b>Merge</b> = only adds records that are missing; nothing is changed.</div><button class="big" id="rs-rep" style="margin:0 0 8px">♻ Replace all data with this backup</button><button class="big alt" id="rs-mer" style="margin:0 0 8px">➕ Merge (add missing only)</button><button class="big gry" id="rs-no" style="margin:0">Cancel</button>',m=>{
-          m.querySelector('#rs-no').onclick=closeModal;
-          m.querySelector('#rs-rep').onclick=()=>{closeModal();doReplace()};
-          m.querySelector('#rs-mer').onclick=()=>{closeModal();doMerge()};
-        });
-      }else ask(arr.length+' trips found. Merge with existing data? (existing records are kept; nothing is overwritten)','Merge',doMerge);
-      function doMerge(){
+function replaceBackup(d){
+  try{wr('tripbook_prerestore',{at:Date.now(),trips,db,master})}catch(x){return toast('⚠ Could not make a safety copy — nothing was changed')}
+  const nt=JSON.parse(JSON.stringify(d.trips)),nd=JSON.parse(JSON.stringify(d.db)),nm=d.master?JSON.parse(JSON.stringify(d.master)):master;
+  trips=nt;db=nd;master=Object.assign({veh:[],trn:[],term:[],ba:[],omc:[],termPlace:{}},nm);
+  trips.forEach(migrateTrip);trips.forEach(syncPay);
+  save();saveDB();saveM();toast('✅ Data replaced from backup ('+trips.length+' trips)');show('acc');
+}
+function mergeBackup(d){
+  const arr=Array.isArray(d)?d:d.trips;
         const ids=new Set(trips.map(t=>t.id));let n=0;
         const sdb=d.db||{};
         const idMap={};
@@ -1007,8 +995,28 @@ function restoreFile(e){
         // counters: keep the higher value
         const sc=(sdb.settings&&sdb.settings.series&&sdb.settings.series.counters)||{};
         Object.keys(sc).forEach(k=>{db.settings.series.counters[k]=Math.max(db.settings.series.counters[k]||0,sc[k]||0)});
-        save();saveDB();toast(n+' new trips added');refreshView();
-      }
+        save();saveDB();
+        return n;
+}
+
+
+function restoreFile(e){
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const d=JSON.parse(r.result);const arr=Array.isArray(d)?d:d.trips;
+      if(!Array.isArray(arr))throw 0;
+      const canReplace=!Array.isArray(d)&&d.app==='tripbook'&&d.db&&Array.isArray(d.db.ledger)&&Array.isArray(d.db.invoices);
+      const doReplace=()=>replaceBackup(d);
+      if(canReplace){
+        modal('<h3>Restore backup</h3><div style="font-size:15px;line-height:1.5;margin:8px 0 12px"><b>'+arr.length+' trips</b> and <b>'+d.db.ledger.length+' ledger entries</b> found.<br><br><b>Replace all</b> = this phone\'s data becomes exactly this backup (a safety copy of the current data is kept first). Use this for a corrected backup.<br><br><b>Merge</b> = only adds records that are missing; nothing is changed.</div><button class="big" id="rs-rep" style="margin:0 0 8px">♻ Replace all data with this backup</button><button class="big alt" id="rs-mer" style="margin:0 0 8px">➕ Merge (add missing only)</button><button class="big gry" id="rs-no" style="margin:0">Cancel</button>',m=>{
+          m.querySelector('#rs-no').onclick=closeModal;
+          m.querySelector('#rs-rep').onclick=()=>{closeModal();doReplace()};
+          m.querySelector('#rs-mer').onclick=()=>{closeModal();doMerge()};
+        });
+      }else ask(arr.length+' trips found. Merge with existing data? (existing records are kept; nothing is overwritten)','Merge',doMerge);
+      function doMerge(){const n=mergeBackup(d);toast(n+' new trips added');refreshView()}
     }catch(x){toast('⚠ Invalid file')}
     e.target.value='';
   };
@@ -2125,6 +2133,177 @@ function renderAna(){
 }
 
 /* ---------- PWA: service worker, install ---------- */
+/* ---------- Google Drive sync (phone + computer, one device at a time) ---------- */
+const GCID='';   // Google OAuth client ID: set here once, or paste it in Masters → Settings → Cloud Sync
+const SYK='tripbook_sync',TOKK='tripbook_gtok',CIDK='tripbook_gcid',SCOPE='https://www.googleapis.com/auth/drive.file';
+const SY={busy:false,again:false,applying:false,st:'off',msg:'',timer:null};
+const syMeta=()=>rd(SYK,{});
+const syMetaSet=o=>{try{wr(SYK,Object.assign(syMeta(),o))}catch(e){}};
+const syCid=()=>GCID||String(localStorage.getItem(CIDK)||'').trim();
+function syHash(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return h+':'+s.length}
+const syBody=()=>JSON.stringify({app:'tripbook',v:3,trips,master,db});
+const syLocalEmpty=()=>!trips.length&&!db.ledger.length&&!db.invoices.length&&!db.clients.length;
+function syTouch(){if(SY.applying)return;try{if(!syMeta().on)return}catch(e){return}syncSoon(5000)}
+function syncSoon(ms){clearTimeout(SY.timer);SY.timer=setTimeout(()=>syncNow(false),ms||5000)}
+function syStatus(st,msg){
+  SY.st=st;SY.msg=msg||'';
+  const b=document.getElementById('sync-ind');
+  if(b){
+    const on=!!syCid();b.style.display=on?'':'none';
+    b.textContent=st==='ok'?'☁ Synced ✓':st==='busy'?'☁ Syncing…':st==='tap'?'☁ Tap to sync':st==='offline'?'☁ Offline':st==='conflict'?'☁ Choose data':st==='err'?'☁ ⚠ Sync error':'☁ Connect';
+  }
+  const c=document.getElementById('cs-st');if(c)c.innerHTML=syStatusText();
+}
+function syStatusText(){
+  const m=syMeta(),at=m.at?fmtDT(m.at):'';
+  if(!syCid())return 'Not set up. Paste your Google Client ID below.';
+  if(!m.on)return 'Not connected.';
+  const t={ok:'✔ Synced'+(at?' — last '+at:''),busy:'Syncing…',tap:'⚠ Tap <b>Sync now</b> to sign in again (data on this device is safe).',offline:'Offline — will sync when the internet is back.',conflict:'Choose which data to keep (tap Sync now).',err:'⚠ '+esc(SY.msg||'Sync failed')+' (data on this device is safe).',off:'Connected'}[SY.st]||'';
+  return t+(m.bkDay?'<br>Daily backup saved to Drive: '+esc(m.bkDay):'');
+}
+function gLoad(){return new Promise((res,rej)=>{if(window.google&&google.accounts&&google.accounts.oauth2)return res();const s=document.createElement('script');s.src='https://accounts.google.com/gsi/client';s.onload=()=>res();s.onerror=()=>rej(new Error('offline'));document.head.appendChild(s)})}
+async function syToken(interactive){
+  const tk=rd(TOKK,null);if(tk&&tk.exp>Date.now())return tk.t;
+  await gLoad();
+  return new Promise((res,rej)=>{
+    const c=google.accounts.oauth2.initTokenClient({client_id:syCid(),scope:SCOPE,prompt:interactive?'':'none',
+      callback:r=>{if(r.error)return rej(new Error('auth:'+r.error));try{wr(TOKK,{t:r.access_token,exp:Date.now()+Math.max(60,(+r.expires_in||3600)-120)*1000})}catch(e){}res(r.access_token)},
+      error_callback:e=>rej(new Error('auth:'+((e&&e.type)||'popup')))});
+    c.requestAccessToken();
+  });
+}
+async function dv(tok,path,opt){
+  const r=await fetch('https://www.googleapis.com'+path,Object.assign({},opt,{headers:Object.assign({Authorization:'Bearer '+tok},(opt&&opt.headers)||{})}));
+  if(r.status===401){try{localStorage.removeItem(TOKK)}catch(e){}throw new Error('auth:expired')}
+  if(!r.ok){const e=new Error('Drive error '+r.status);e.status=r.status;throw e}
+  return r;
+}
+const dvJ=async(tok,path,opt)=>(await dv(tok,path,opt)).json();
+const qs=encodeURIComponent;
+async function dvFind(tok,name,parent,folder){
+  const q="name='"+name.replace(/'/g,"\\'")+"' and trashed=false"+(parent?" and '"+parent+"' in parents":'')+(folder?" and mimeType='application/vnd.google-apps.folder'":'');
+  return (await dvJ(tok,'/drive/v3/files?q='+qs(q)+'&fields=files(id,name)&orderBy=createdTime&pageSize=10')).files||[];
+}
+const dvMk=(tok,name,parent,folder)=>dvJ(tok,'/drive/v3/files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,parents:parent?[parent]:undefined,mimeType:folder?'application/vnd.google-apps.folder':'application/json'})});
+const dvPut=(tok,id,body)=>dvJ(tok,'/upload/drive/v3/files/'+id+'?uploadType=media&fields=id,version',{method:'PATCH',headers:{'Content-Type':'application/json'},body});
+const dvGet=async(tok,id)=>(await dv(tok,'/drive/v3/files/'+id+'?alt=media')).json();
+const dvVer=(tok,id)=>dvJ(tok,'/drive/v3/files/'+id+'?fields=id,version,trashed');
+
+function syValid(d){return !!(d&&d.app==='tripbook'&&Array.isArray(d.trips)&&d.db&&Array.isArray(d.db.ledger)&&Array.isArray(d.db.invoices))}
+function syApply(d){   // this device becomes exactly the Drive copy (safety copy kept)
+  if(!syValid(d))throw new Error('Drive data is not a Trip Book file');
+  try{wr('tripbook_presync',{at:Date.now(),trips,db,master})}catch(x){throw new Error('Could not make a safety copy')}
+  SY.applying=true;
+  try{
+    wr(KEY,d.trips);wr(DKEY,d.db);wr(MKEY,Object.assign({veh:[],trn:[],term:[],ba:[],omc:[],termPlace:{}},d.master||{}));
+    loadAll();trips.forEach(migrateTrip);trips.forEach(syncPay);save();saveDB();saveM();
+  }finally{SY.applying=false}
+  try{refreshView()}catch(e){}
+}
+function syBusyUI(){return document.querySelector('#modal.on')||cur==='form'}
+async function syPush(tok,id,body,h){const r=await dvPut(tok,id,body);syMetaSet({ver:r.version,hash:h,at:Date.now()})}
+async function syBackup(tok,body){
+  let m=syMeta();const day=todayStr();if(m.bkDay===day)return;
+  try{
+    let bid=m.backupsId;
+    if(!bid){const f=(await dvFind(tok,'Backups',m.folderId,true))[0]||await dvMk(tok,'Backups',m.folderId,true);bid=f.id;syMetaSet({backupsId:bid})}
+    const nm='TripBook_backup_'+day+'.json';
+    let f=(await dvFind(tok,nm,bid,false))[0];if(!f)f=await dvMk(tok,nm,bid,false);
+    await dvPut(tok,f.id,body);
+    syMetaSet({bkDay:day});setBk();
+    const j=await dvJ(tok,'/drive/v3/files?q='+qs("'"+bid+"' in parents and trashed=false")+'&orderBy=name%20desc&pageSize=100&fields=files(id,name)');
+    (j.files||[]).slice(30).forEach(x=>dv(tok,'/drive/v3/files/'+x.id,{method:'DELETE'}).catch(()=>{}));
+  }catch(e){if(e.status===404)syMetaSet({backupsId:''})}   // backup problems never stop the sync itself
+}
+function syChoose(tok,cloud,m,ver,why){
+  syStatus('conflict');
+  const h=syHash(syBody());
+  modal('<h3>☁ Choose which data to keep</h3><div style="font-size:15px;line-height:1.5;margin:8px 0 12px">'+(why==='first'?'Google Drive already has Trip Book data, and this device has data too.':'This device has changes that were not uploaded, and Drive has newer data.')+'<br><br><b>Drive:</b> '+(cloud.trips||[]).length+' trips · <b>This device:</b> '+trips.length+' trips<br><br>A safety copy is kept before anything is replaced.</div>'+
+   '<button class="big" id="sc-d" style="margin-top:6px">⬇ Use Drive data (replace this device)</button><button class="big alt" id="sc-t" style="margin-top:8px">⬆ Use this device (replace Drive)</button><button class="big alt" id="sc-m" style="margin-top:8px">🔀 Merge both</button><button class="big gry" id="sc-n" style="margin-top:8px">Decide later</button>',m2=>{
+    const fin=async(fn)=>{closeModal();SY.busy=true;syStatus('busy');try{await fn();syStatus('ok');toast('✅ Synced')}catch(e){syErr(e,true)}finally{SY.busy=false}};
+    m2.querySelector('#sc-n').onclick=closeModal;
+    m2.querySelector('#sc-d').onclick=()=>fin(async()=>{syApply(cloud);syMetaSet(Object.assign({},m,{ver,hash:syHash(syBody()),at:Date.now()}))});
+    m2.querySelector('#sc-t').onclick=()=>fin(async()=>{await syPush(tok,m.fileId,syBody(),syHash(syBody()));syMetaSet(Object.assign({},m))});
+    m2.querySelector('#sc-m').onclick=()=>fin(async()=>{
+      try{wr('tripbook_presync',{at:Date.now(),trips,db,master})}catch(x){throw new Error('Could not make a safety copy')}
+      SY.applying=true;try{mergeBackup(cloud);trips.forEach(syncPay);save();saveDB();saveM()}finally{SY.applying=false}
+      const b=syBody();await syPush(tok,m.fileId,b,syHash(b));syMetaSet(Object.assign({},m));try{refreshView()}catch(e){}});
+  });
+}
+async function syFirst(tok,body,h){
+  let folder=(await dvFind(tok,'Trip Book',null,true))[0],file=null;
+  if(folder)file=(await dvFind(tok,'tripbook-live.json',folder.id,false))[0];
+  if(file){
+    const base={fileId:file.id,folderId:folder.id,on:true},cloud=await dvGet(tok,file.id),ver=(await dvVer(tok,file.id)).version;
+    if(syLocalEmpty()){syApply(cloud);syMetaSet(Object.assign(base,{ver,hash:syHash(syBody()),at:Date.now()}));return}
+    syMetaSet(base);return syChoose(tok,cloud,base,ver,'first');
+  }
+  if(!folder)folder=await dvMk(tok,'Trip Book',null,true);
+  const f=await dvMk(tok,'tripbook-live.json',folder.id,false);
+  syMetaSet({fileId:f.id,folderId:folder.id,on:true});
+  await syPush(tok,f.id,body,h);
+}
+async function syRun(tok){
+  const body=syBody(),h=syHash(body);let m=syMeta();
+  if(!m.fileId){await syFirst(tok,body,h);m=syMeta();if(SY.st==='conflict')return 'conflict'}
+  else{
+    let v;try{v=await dvVer(tok,m.fileId)}catch(e){if(e.status===404){syMetaSet({fileId:'',folderId:'',backupsId:''});return syRun(tok)}throw e}
+    if(v.trashed){syMetaSet({fileId:'',folderId:'',backupsId:''});return syRun(tok)}
+    const cloudCh=v.version!==m.ver,localCh=h!==m.hash;
+    if(cloudCh&&!localCh){
+      if(syBusyUI()){syStatus('ok');syncSoon(15000);return 'wait'}
+      const cloud=await dvGet(tok,m.fileId);syApply(cloud);syMetaSet({ver:v.version,hash:syHash(syBody()),at:Date.now()});
+    }else if(cloudCh&&localCh){
+      if(syBusyUI()){syncSoon(15000);return 'wait'}
+      const cloud=await dvGet(tok,m.fileId);syChoose(tok,cloud,m,v.version,'both');return 'conflict';
+    }else if(localCh)await syPush(tok,m.fileId,body,h);
+    else syMetaSet({at:Date.now()});
+  }
+  m=syMeta();if(m.fileId)await syBackup(tok,syBody());
+}
+function syErr(e,interactive){
+  const msg=String((e&&e.message)||e);
+  if(/auth:/.test(msg)){syStatus('tap');if(interactive)toast('⚠ Google sign-in was not completed');return}
+  if(e instanceof TypeError||/offline|Failed to fetch|NetworkError/i.test(msg)){syStatus('offline');return}
+  syStatus('err',msg);if(interactive)toast('⚠ '+msg);
+}
+async function syncNow(interactive){
+  clearTimeout(SY.timer);
+  if(!syCid()){if(interactive)toast('Paste your Google Client ID first');return}
+  if(!interactive&&!syMeta().on)return;
+  if(SY.busy){SY.again=true;return}
+  SY.busy=true;syStatus('busy');
+  try{
+    const tok=await syToken(interactive);
+    if(interactive)syMetaSet({on:true});
+    const r=await syRun(tok);
+    if(r!=='conflict')syStatus('ok');
+    if(interactive&&r!=='conflict'&&r!=='wait')toast('✅ Synced');
+  }catch(e){syErr(e,interactive)}
+  finally{SY.busy=false;if(SY.again){SY.again=false;syncSoon(2000)}}
+}
+function syncBoot(){
+  syStatus(syMeta().on?'off':'off');
+  const b=document.getElementById('sync-ind');if(b)b.onclick=()=>syncNow(true);
+  if(syMeta().on&&syCid()){setTimeout(()=>syncNow(false),1200)}
+  document.addEventListener('visibilitychange',()=>{if(!syMeta().on)return;if(document.visibilityState==='hidden')syncNow(false);else syncSoon(800)});
+  window.addEventListener('online',()=>{if(syMeta().on)syncSoon(1500)});
+}
+function syncCardHTML(){
+  const m=syMeta();
+  return '<div class="mc"><h3>☁ Cloud Sync (Google Drive)</h3><div id="cs-st" class="note" style="margin:0 0 8px">'+syStatusText()+'</div>'+
+   (GCID?'':'<label>Google Client ID</label><input id="cs-id" placeholder="xxxx.apps.googleusercontent.com" value="'+esc(localStorage.getItem(CIDK)||'')+'"><button class="big gry" id="cs-idsave" type="button" style="margin-top:8px">Save Client ID</button>')+
+   (m.on?'<button class="big" id="cs-now" type="button">🔄 Sync now</button><button class="big gry" id="cs-off" type="button">Disconnect this device</button>':'<button class="big" id="cs-on" type="button">🔗 Connect Google Drive</button>')+
+   '<p class="note">Use the app on one device at a time. Changes upload a few seconds after you save, and newer data is downloaded when you open the app. A dated backup file is also saved to the Drive folder “Trip Book / Backups” once a day (last 30 kept). Disconnecting does not delete anything on this device or in Drive.</p></div>';
+}
+function syncCardWire(){
+  const q=id=>document.getElementById(id);
+  if(q('cs-idsave'))q('cs-idsave').onclick=()=>{try{localStorage.setItem(CIDK,q('cs-id').value.trim())}catch(e){}toast('Saved');syStatus(SY.st,SY.msg)};
+  if(q('cs-on'))q('cs-on').onclick=async()=>{await syncNow(true);const x=document.getElementById('cs-st');if(syMeta().on&&SY.st!=='tap')show('master')};
+  if(q('cs-now'))q('cs-now').onclick=()=>syncNow(true);
+  if(q('cs-off'))q('cs-off').onclick=()=>ask('Disconnect this device from Google Drive? Data here and in Drive stays as it is.','Disconnect',()=>{try{localStorage.removeItem(SYK);localStorage.removeItem(TOKK)}catch(e){}syStatus('off');show('master')});
+}
+
 (function(){
   if('serviceWorker' in navigator&&/^https?:$/.test(location.protocol)){
     navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{});
@@ -2137,7 +2316,8 @@ function renderAna(){
 
 init();
 show('home');
-window.__tb={ledgerBook,ledKey,makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
+syncBoot();
+window.__tb={syncNow,syRun,syBody,syHash,syMeta,SY,ledgerBook,ledKey,makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
 })();
 </script>
 </body>
