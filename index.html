@@ -1348,7 +1348,8 @@ function sendWA(id){
 }
 
 /* ---------- Accounts ---------- */
-const LT={recv:'Payment Received',paid:'Payment Made',wd:'Personal Withdrawal'};
+const LT={recv:'Payment Received',paid:'Payment Made',wd:'Personal Withdrawal',inv:'Investment Made',ret:'Investment Return'};
+const LIN=ty=>ty==='recv'||ty==='ret';   // money coming into the bank
 function ledgerRows(){
   const start=db.settings.ledgerStart,rows=[],G={};
   db.ledger.forEach(e=>{if(e.date>=start)rows.push(Object.assign({},e,{src:'manual'}))});
@@ -1365,7 +1366,7 @@ function ledgerRows(){
   });
   rows.sort((a,b)=>(a.date||'').localeCompare(b.date||'')||(a.created||0)-(b.created||0)||String(a.id).localeCompare(String(b.id)));
   let bal=num(db.settings.openAmt);
-  rows.forEach(r=>{bal=r2(bal+(r.type==='recv'?r.amt:-r.amt));r.bal=bal});
+  rows.forEach(r=>{bal=r2(bal+(LIN(r.type)?r.amt:-r.amt));r.bal=bal});
   return rows;
 }
 let aPer='ledger';
@@ -1375,6 +1376,12 @@ function aRange(){
   return{from:db.settings.ledgerStart,to:'',label:'Since '+fmtD(db.settings.ledgerStart)};
 }
 const inR=(d,R)=>(!R.from||d>=R.from)&&(!R.to||d<=R.to);
+/* GST is counted in the month the bill was made (invoice date), irrespective of the trip date. Trips billed outside the app (old bills) count on the trip date. Trips not billed yet are left out. */
+function gstDateOf(t){
+  if(t.invoiceNo){const iv=db.invoices.find(i=>i.id===t.invoiceId&&i.status!=='cancelled');return (iv&&iv.date)||t.billedOn||t.date||''}
+  return legacyBilled(t)?(t.date||''):'';
+}
+const gstMonthOf=t=>gstDateOf(t).slice(0,7);
 function accTotals(R){
   const L=ledgerRows();
   const inL=L.filter(r=>inR(r.date,R));
@@ -1383,19 +1390,20 @@ function accTotals(R){
   const comm=r2(pt.reduce((s,t)=>s+num(t.comm),0));
   const cRec=t=>{const g=calc(t).gross,cm=num(t.comm);return g>0?r2(cm*Math.min(1,(num(t.recvAmt)+num(t.tdsAmt))/g)):0};
   const commRec=r2(pt.reduce((s,t)=>s+cRec(t),0)),commPend=r2(comm-commRec);
-  const rec=sm('recv'),paid=sm('paid'),wd=sm('wd');
+  const rec=sm('recv'),paid=sm('paid'),wd=sm('wd'),inv=sm('inv'),ret=sm('ret');
   const before=L.filter(r=>R.from&&r.date<R.from);
-  const opening=r2(num(db.settings.openAmt)+before.reduce((s,r)=>s+(r.type==='recv'?r.amt:-r.amt),0));
-  const closing=r2(opening+rec-paid-wd);
+  const opening=r2(num(db.settings.openAmt)+before.reduce((s,r)=>s+(LIN(r.type)?r.amt:-r.amt),0));
+  const closing=r2(opening+rec+ret-paid-wd-inv);
   let toCollect=0,toPay=0;trips.forEach(t=>{const c=calc(t);toCollect+=c.partyDue;toPay+=c.transDue});
   // GST estimate: GST charged on my GST bills - credit on transporter GST bills - credit on RCM tax I pay (+ RCM tax paid in cash)
-  const gOut=r2(pt.filter(t=>t.taxMode==='GST').reduce((s,t)=>s+calc(t).tax,0));
-  const gIn=r2(pt.reduce((s,t)=>s+calc(t).transGst,0));
-  const gRcm=r2(pt.reduce((s,t)=>s+calc(t).rcmTax,0));
+  const gt=trips.filter(t=>{const d=gstDateOf(t);return d&&inR(d,R)});   // bills made in this period
+  const gOut=r2(gt.filter(t=>t.taxMode==='GST').reduce((s,t)=>s+calc(t).tax,0));
+  const gIn=r2(gt.reduce((s,t)=>s+calc(t).transGst,0));
+  const gRcm=r2(gt.reduce((s,t)=>s+calc(t).rcmTax,0));
   const gNet=Math.max(0,r2(gOut-gIn-gRcm)),gCarry=Math.max(0,r2(gIn+gRcm-gOut));
-  const gUnset=pt.filter(t=>!t.tBill).length,gMix=pt.filter(t=>t.taxMode==='RCM'&&t.tBill==='GST').length;
+  const gUnset=gt.filter(t=>!t.tBill).length,gMix=gt.filter(t=>t.taxMode==='RCM'&&t.tBill==='GST').length;
   const billedPend=r2(db.invoices.filter(i=>i.status!=='cancelled').reduce((s,i)=>s+Math.max(0,invPaid(i).out),0)),billedN=db.invoices.filter(i=>i.status!=='cancelled'&&invPaid(i).out>1).length;
-  return{L,inL,comm,rec,paid,wd,opening,closing,toCollect:r2(toCollect),toPay:r2(toPay),surplus:r2(commRec-wd),commRec,commPend,surplusIf:r2(comm-wd),billedPend,billedN,gOut,gIn,gRcm,gNet,gCarry,gUnset,gMix,gst:r2(gNet+gRcm)};
+  return{L,inL,comm,rec,paid,wd,inv,ret,opening,closing,toCollect:r2(toCollect),toPay:r2(toPay),surplus:r2(commRec-wd+ret),commRec,commPend,surplusIf:r2(comm-wd+ret),billedPend,billedN,gOut,gIn,gRcm,gNet,gCarry,gUnset,gMix,gst:r2(gNet+gRcm)};
 }
 function gstRecov(){   // GST already paid to the government but not yet received from clients (GST part of unpaid bills of the months for which GST was paid)
   const invM=t=>{const iv=t.invoiceNo&&(db.invoices.find(i=>i.id===t.invoiceId&&i.status!=='cancelled'));return ((iv&&iv.date)||(t.invoiceNo&&t.billedOn)||t.date||'').slice(0,7)};
@@ -1432,7 +1440,8 @@ function renderAcc(){
    '<div class="stat"><small>Total To Pay (all trips)</small><strong class="red">'+inr(T.toPay)+'</strong></div>'+
    '<div class="stat" style="grid-column:1/3"><small>Estimated GST Payable</small><strong class="red">'+inr(T.gst)+'</strong></div>'+
    '<div class="stat" style="grid-column:1/3"><small>GST recovery pending (paid to govt, not yet received)</small><strong class="red">'+inr(GR.tot)+'</strong></div></div>';
-  h+='<div class="mc" style="margin-top:12px"><h3>🏦 Surplus / Deficit — total (all time)</h3><div class="kv"><span>Commission Earned</span><b>'+inr2(A.comm)+'</b></div><div class="kv"><span>Commission Received</span><b class="grn">'+inr2(A.commRec)+'</b></div><div class="kv"><span>Commission Pending</span><b class="red">'+inr2(A.commPend)+'</b></div><div class="kv"><span>Personal Withdrawals</span><b>'+inr2(A.wd)+'</b></div><div class="kv"><span><b>'+sd[0]+'</b> (Received − Withdrawals)</span><b class="'+sd[1]+'">'+inr2(Math.abs(A.surplus))+'</b></div><div class="kv"><span>If pending commission is collected</span><b class="'+(A.surplusIf<0?'red':'grn')+'">'+(A.surplusIf<0?'Deficit ':'Surplus ')+inr2(Math.abs(A.surplusIf))+'</b></div><div class="note">This is the overall figure — it does not change with the month selected above. Commission received is the share of each trip\'s commission covered by the payments received on it (GST excluded).</div></div>';
+  h+='<div class="mc" style="margin-top:12px"><h3>🏦 Surplus / Deficit — total (all time)</h3><div class="kv"><span>Commission Earned</span><b>'+inr2(A.comm)+'</b></div><div class="kv"><span>Commission Received</span><b class="grn">'+inr2(A.commRec)+'</b></div><div class="kv"><span>Commission Pending</span><b class="red">'+inr2(A.commPend)+'</b></div><div class="kv"><span>Personal Withdrawals</span><b>'+inr2(A.wd)+'</b></div><div class="kv"><span>Investment Returns (reduce deficit)</span><b class="grn">'+inr2(A.ret)+'</b></div><div class="kv"><span><b>'+sd[0]+'</b> (Received − Withdrawals + Returns)</span><b class="'+sd[1]+'">'+inr2(Math.abs(A.surplus))+'</b></div><div class="kv"><span>If pending commission is collected</span><b class="'+(A.surplusIf<0?'red':'grn')+'">'+(A.surplusIf<0?'Deficit ':'Surplus ')+inr2(Math.abs(A.surplusIf))+'</b></div><div class="note">This is the overall figure — it does not change with the month selected above. Commission received is the share of each trip\'s commission covered by the payments received on it (GST excluded).</div></div>';
+  h+='<div class="mc"><h3>📈 Investments (all time)</h3><div class="kv"><span>Invested (out of bank)</span><b>'+inr2(A.inv)+'</b></div><div class="kv"><span>Returns received</span><b class="grn">'+inr2(A.ret)+'</b></div><div class="kv"><span><b>Net invested</b> (Invested − Returns)</span><b>'+inr2(r2(A.inv-A.ret))+'</b></div><div class="note">Add entries with “＋ Investment / Return” in the Bank Ledger. Investments reduce the bank balance; returns add to it and reduce the deficit.</div></div>';
   h+='<div class="mc"><h3>🧮 Estimated GST Payable</h3>'+
    '<div class="kv"><span>GST charged to clients</span><b>'+inr2(T.gOut)+'</b></div>'+
    '<div class="kv"><span>Less: GST on transporter bills</span><b>− '+inr2(T.gIn)+'</b></div>'+
@@ -1440,15 +1449,15 @@ function renderAcc(){
    (T.gRcm>0?'<div class="note">Includes ₹'+inr2(T.gRcm).replace('₹','')+' RCM tax on transporters under RCM — you pay this to the government directly, not to the transporter.</div>':'')+
    (T.gCarry>0?'<div class="note">Credit of '+inr2(T.gCarry)+' is more than the GST charged in this period, so it carries forward. Ask your CA how to use it.</div>':'')+
    (T.gMix>0?'<div class="note" style="color:var(--red)">⚠ '+T.gMix+' trip(s) have an RCM bill to the client but a GST bill from the transporter. You collect no GST on them, so credit can pile up.</div>':'')+
-   (T.gUnset>0?'<div class="note">'+T.gUnset+' trip(s) in this period have no transporter bill type set (old trips) — they are left out of the credit.</div>':'')+
+   (T.gUnset>0?'<div class="note">'+T.gUnset+' trip(s) billed in this period have no transporter bill type set (old trips) — they are left out of the credit.</div>':'')+
    '<div class="note" style="color:var(--red)"><b>Estimated only — not a verified statutory GST liability.</b> Rates and credit rules depend on your registration. Confirm with your CA before filing.</div></div>';
   h+='<div class="mc"><h3>🏦 Bank Ledger</h3><div class="kv"><span>Opening balance ('+(R.from?fmtD(R.from):fmtD(db.settings.ledgerStart))+')</span><b>'+inr2(T.opening)+'</b></div>'+
    '<div class="mini"><button class="btn2 k" data-aa="open">✏ Opening balance</button></div>'+
-   '<div class="grid" style="margin-top:10px;gap:8px"><button class="btn2 g" data-aa="rcv">＋ Receive from client</button><button class="btn2 y" data-aa="pay">＋ Pay transporter</button><button class="btn2 r" data-aa="wd">＋ Personal withdrawal</button><button class="btn2 k" data-aa="oth">＋ Other entry</button></div>';
+   '<div class="grid" style="margin-top:10px;gap:8px"><button class="btn2 g" data-aa="rcv">＋ Receive from client</button><button class="btn2 y" data-aa="pay">＋ Pay transporter</button><button class="btn2 r" data-aa="wd">＋ Personal withdrawal</button><button class="btn2 k" data-aa="oth">＋ Other entry</button><button class="btn2 g" data-aa="inv" style="grid-column:1/3;background:#5e35b1">📈 ＋ Investment / Return</button></div>';
   const rows=T.inL;
   h+='<div style="margin-top:10px">'+(rows.length?rows.slice().reverse().map(r=>
-    '<div class="mrow" style="align-items:flex-start;flex-wrap:wrap"><span style="flex:1;min-width:60%"><b>'+fmtD(r.date)+'</b> · '+LT[r.type]+(r.src==='trip'?' 🔗':'')+'<br><small style="color:var(--mu)">'+esc(r.remarks||'')+'</small></span><span style="text-align:right;white-space:nowrap"><b class="'+(r.type==='recv'?'grn':'red')+'">'+(r.type==='recv'?'+':'−')+inr2(r.amt)+'</b><br><small>Bal '+inr2(r.bal)+'</small></span><button class="btn2" data-aa="led" data-id="'+esc(r.id)+'">Edit</button></div>').join(''):'<div class="note">No ledger entries in this period.</div>')+'</div>';
-  h+='<div class="kv" style="margin-top:8px"><span><b>Closing balance</b></span><b>'+inr2(T.closing)+'</b></div><div class="note">Closing = Opening + Total Received − Total Made − Personal Withdrawals. 🔗 = created from a trip / invoice payment.</div></div>';
+    '<div class="mrow" style="align-items:flex-start;flex-wrap:wrap"><span style="flex:1;min-width:60%"><b>'+fmtD(r.date)+'</b> · '+LT[r.type]+(r.src==='trip'?' 🔗':'')+'<br><small style="color:var(--mu)">'+esc(r.remarks||'')+'</small></span><span style="text-align:right;white-space:nowrap"><b class="'+(LIN(r.type)?'grn':'red')+'">'+(LIN(r.type)?'+':'−')+inr2(r.amt)+'</b><br><small>Bal '+inr2(r.bal)+'</small></span><button class="btn2" data-aa="led" data-id="'+esc(r.id)+'">Edit</button></div>').join(''):'<div class="note">No ledger entries in this period.</div>')+'</div>';
+  h+='<div class="kv" style="margin-top:8px"><span><b>Closing balance</b></span><b>'+inr2(T.closing)+'</b></div><div class="note">Closing = Opening + Received + Investment Returns − Payments Made − Personal Withdrawals − Investments. 🔗 = created from a trip / invoice payment.</div></div>';
   // receivables / payables
   const rcv={},pay={};
   trips.forEach(t=>{const c=calc(t);if(c.partyDue>0){const k=t.clientId||cliName(t);const R=rcv[k]=rcv[k]||{n:cliName(t),a:0,c:0,g:0};const gp=c.gross>0?c.partyDue*c.tax/c.gross:0;R.a+=c.partyDue;R.g+=gp;R.c++}
@@ -1469,21 +1478,21 @@ function renderAcc(){
   {const invM=t=>{const iv=t.invoiceNo&&(db.invoices.find(i=>i.id===t.invoiceId&&i.status!=='cancelled'));const d=(iv&&iv.date)||(t.invoiceNo&&t.billedOn)||t.date||'';return d.slice(0,7)};
    const OV=db.settings.gstOver||{},GP=db.ledger.filter(e=>e.gst&&e.gstMonth);
    const pendG=t=>{if(!t.invoiceId||!t.invoiceNo||t.taxMode!=='GST')return 0;const c=calc(t);return c.gross>0?r2(c.partyDue*c.tax/c.gross):0};
-   const gm=[...new Set([...trips.filter(t=>t.date).flatMap(t=>[t.date.slice(0,7),invM(t)]),...Object.keys(OV),...GP.map(e=>e.gstMonth)].filter(Boolean))].sort();let cf=0,rows=[],tot=0,totPaid=0;
-   gm.forEach(m=>{const pt=trips.filter(t=>(t.date||'').startsWith(m)),cs=pt.map(calc);
-    const o=r2(trips.filter(t=>t.taxMode==='GST'&&invM(t)===m).reduce((s,t)=>s+calc(t).tax,0)),i2=r2(cs.reduce((s,c)=>s+c.transGst,0)),rc=r2(cs.reduce((s,c)=>s+c.rcmTax,0));
+   const gm=[...new Set([...trips.map(gstMonthOf),...Object.keys(OV),...GP.map(e=>e.gstMonth)].filter(Boolean))].sort();let cf=0,rows=[],tot=0,totPaid=0;
+   gm.forEach(m=>{const pt=trips.filter(t=>gstMonthOf(t)===m),cs=pt.map(calc);
+    const o=r2(pt.filter(t=>t.taxMode==='GST').reduce((s,t)=>s+calc(t).tax,0)),i2=r2(cs.reduce((s,c)=>s+c.transGst,0)),rc=r2(cs.reduce((s,c)=>s+c.rcmTax,0));
     const n=r2(o-i2-rc-cf);let pay=r2(Math.max(0,n)+rc);const ov=OV[m]!==undefined&&OV[m]!==null&&OV[m]!=='';
     if(ov){pay=r2(num(OV[m]));cf=0}else cf=Math.max(0,r2(-n));
-    const pd=r2(GP.filter(e=>e.gstMonth===m).reduce((s,e)=>s+num(e.amt),0)),pc=r2(trips.filter(t=>invM(t)===m).reduce((s,t)=>s+pendG(t),0));
+    const pd=r2(GP.filter(e=>e.gstMonth===m).reduce((s,e)=>s+num(e.amt),0)),pc=r2(pt.reduce((s,t)=>s+pendG(t),0));
     tot+=pay;totPaid+=pd;
     rows.push('<tr><td>'+monLabel(m)+'</td><td class="r">'+inr(ov?pay:o)+'</td><td class="r">'+inr(ov?0:i2)+'</td><td class="r red"><b>'+inr(pay)+'</b>'+(ov?' ✎':'')+'</td><td class="r grn">'+(pd?inr(pd):'–')+'</td><td class="r">'+(pc?inr(pc):'–')+'</td></tr>')});
    const pendAll=r2(trips.reduce((s,t)=>s+pendG(t),0)),bal=r2(tot-totPaid);
    if(rows.length)h+='<div class="mc"><h3>🧮 GST Payable – Month-wise</h3><div class="scroll"><table class="t"><tr><th>Month</th><th class="r">GST charged</th><th class="r">Less: transporter GST</th><th class="r">Payable</th><th class="r">GST paid</th><th class="r">Not yet collected</th></tr>'+rows.reverse().join('')+'</table></div>'+
-    '<div class="kv"><span>Total GST payable</span><b>'+inr2(tot)+'</b></div><div class="kv"><span>GST paid (challan)</span><b class="grn">'+inr2(totPaid)+'</b></div><div class="kv"><span>'+(bal>=0?'GST still to pay':'GST paid in advance')+'</span><b class="'+(bal>0?'red':'')+'">'+inr2(Math.abs(bal))+'</b></div><div class="kv"><span>GST collection pending (on unpaid bills)</span><b class="red">'+inr2(pendAll)+'</b></div>'+
+    '<div class="kv"><span>Total GST payable</span><b>'+inr2(tot)+'</b></div><div class="kv"><span>GST paid (challan)</span><b class="grn">'+inr2(totPaid)+'</b></div><div class="kv"><span>'+(bal>=0?'GST still to pay':'GST paid in advance')+'</span><b class="'+(bal>0?'red':'')+'">'+inr2(Math.abs(bal))+'</b></div><div class="kv"><span>GST on trips not billed yet<br><small>counts in the month you make the bill</small></span><b>'+inr2(r2(trips.filter(t=>t.taxMode==='GST'&&!gstDateOf(t)).reduce((s,t)=>s+calc(t).tax,0)))+'</b></div><div class="kv"><span>GST collection pending (on unpaid bills)</span><b class="red">'+inr2(pendAll)+'</b></div>'+
     '<div class="kv"><span><b>GST recovery pending</b><br><small>GST you paid to govt, not yet received from clients</small></span><b class="red">'+inr2(GR.tot)+'</b></div>'+(GR.cli.length?GR.cli.map(x=>'<div class="kv" style="padding-left:14px"><span>👤 '+esc(x[0])+'</span><b>'+inr2(x[1])+'</b></div>').join(''):'')+
     '<div class="row2" style="margin-top:8px"><button type="button" class="big" data-aa="gpay" style="height:44px">＋ GST paid</button><button type="button" class="big gry" data-aa="gset" style="height:44px">✏ Set month payable</button></div>'+
     (GP.length?'<div class="note" style="margin-top:8px"><b>GST payments recorded</b></div>'+GP.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(e=>'<button type="button" class="bk" data-aa="gpay" data-id="'+e.id+'">'+fmtD(e.date)+' · for '+monLabel(e.gstMonth)+' · <b>'+inr2(e.amt)+'</b>'+(e.ref?' · '+esc(e.ref):'')+'</button>').join(''):'')+
-    '<div class="note">GST charged is counted in the month of the bill date (trips not yet billed: trip month). Transporter GST is counted in the trip month. ✎ = payable entered by you for that month (GST charged then shows the same figure; it replaces the calculated figures). GST paid is also deducted in the Bank Ledger. “Not yet collected” = GST part of unpaid bills. Estimate only — your CA confirms the return.</div></div>'}
+    '<div class="note">Everything in this table is counted in the month the <b>bill was made</b> (bill date), whatever the trip date: GST charged on the bills, GST on the transporter bills of those trips, and RCM tax. Trips not billed yet are left out until you bill them. Old bills made outside the app count on the trip date. ✎ = payable entered by you for that month (GST charged then shows the same figure; it replaces the calculated figures). GST paid is also deducted in the Bank Ledger. “Not yet collected” = GST part of unpaid bills. Estimate only — your CA confirms the return.</div></div>'}
   $('#a-body').innerHTML=h;
 }
 $('#a-per').addEventListener('change',()=>{aPer=$('#a-per').value;renderAcc()});
@@ -1495,6 +1504,7 @@ $('#v-acc').addEventListener('click',e=>{
   else if(a==='rcv')payModal('r');
   else if(a==='pay')payModal('p');
   else if(a==='wd')manualModal(null,'wd');
+  else if(a==='inv')manualModal(null,'inv');
   else if(a==='oth')manualModal(null,'recv');
   else if(a==='led')editLedger(b.dataset.id);
   else if(a==='out')outModal(b.dataset.ty,b.dataset.k);
@@ -1546,9 +1556,9 @@ function openingModal(){
 }
 function manualModal(id,type){
   const e=id?db.ledger.find(x=>x.id===id):null;type=e?e.type:type;
-  modal('<h3>'+(e?'✏ Edit entry':'➕ Bank entry')+'</h3><label>Type</label><select id="l-t"><option value="recv">Payment Received</option><option value="paid">Payment Made</option><option value="wd">Personal Withdrawal</option></select>'+
-   '<label>Date</label><input id="l-d" type="date" value="'+(e?e.date:todayStr())+'"><label>Amount ₹</label><input id="l-a" type="number" inputmode="decimal" value="'+(e?e.amt:'')+'"><label>Remarks</label><input id="l-r" value="'+esc(e?e.remarks:'')+'" placeholder="e.g. advance from client, diesel, salary…">'+
-   '<div class="note">Use this for money not tied to a trip. To settle trips, use “Receive from client” / “Pay transporter”.</div>'+
+  modal('<h3>'+(e?'✏ Edit entry':'➕ Bank entry')+'</h3><label>Type</label><select id="l-t"><option value="recv">Payment Received</option><option value="paid">Payment Made</option><option value="wd">Personal Withdrawal</option><option value="inv">Investment Made (money out)</option><option value="ret">Investment Return (money in)</option></select>'+
+   '<label>Date</label><input id="l-d" type="date" value="'+(e?e.date:todayStr())+'"><label>Amount ₹</label><input id="l-a" type="number" inputmode="decimal" value="'+(e?e.amt:'')+'"><label>Remarks</label><input id="l-r" value="'+esc(e?e.remarks:'')+'" placeholder="e.g. advance from client, diesel, salary, mutual fund, FD, share sale…">'+
+   '<div class="note">Use this for money not tied to a trip. To settle trips, use “Receive from client” / “Pay transporter”. <b>Investment Made</b> reduces the bank balance. <b>Investment Return</b> adds to the bank balance and reduces your deficit.</div>'+
    '<div class="row2"><button class="big gry" id="l-no" style="margin-top:12px">Cancel</button><button class="big" id="l-ok" style="margin-top:12px">Save</button></div>'+(e?'<button class="big" id="l-del" style="background:var(--red);height:46px;margin-top:10px">🗑 Delete entry</button>':''),m=>{
     m.querySelector('#l-t').value=type;
     m.querySelector('#l-no').onclick=closeModal;
