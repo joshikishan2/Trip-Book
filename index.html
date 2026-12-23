@@ -1352,7 +1352,7 @@ const LT={recv:'Payment Received',paid:'Payment Made',wd:'Personal Withdrawal',i
 const LIN=ty=>ty==='recv'||ty==='ret';   // money coming into the bank
 function ledgerRows(){
   const start=db.settings.ledgerStart,rows=[],G={};
-  db.ledger.forEach(e=>{if(e.date>=start)rows.push(Object.assign({},e,{src:'manual'}))});
+  db.ledger.forEach(e=>{if(e.date>=start&&!invNoMoney(e)){const r=Object.assign({},e,{src:'manual'});if(e.type==='inv'||e.type==='ret'){const lb=invLabel(e.type==='inv'?e:db.ledger.find(x=>x.id===e.invId));r.remarks=[lb,e.type==='ret'?(e.rtype==='principal'?'Principal back':'Profit'):'',e.remarks].filter(Boolean).join(' · ')}rows.push(r)}});
   trips.forEach(t=>{[['recvs','recv'],['paids','paid']].forEach(([k,ty])=>{(t[k]||[]).forEach(p=>{
     if(!p.bank||!(p.date>=start)||!(num(p.amt)>0))return;
     const key=ty+':'+(p.grp||p.id);
@@ -1369,7 +1369,9 @@ function ledgerRows(){
   rows.forEach(r=>{bal=r2(bal+(LIN(r.type)?r.amt:-r.amt));r.bal=bal});
   return rows;
 }
-let aPer='ledger';
+const invNoMoney=e=>e&&e.type==='inv'&&e.ipo&&(e.ipo.status==='Applied'||e.ipo.status==='Not allotted');
+const invLabel=e=>e?((e.name||'')+(e.who?' ('+e.who+')':'')).trim():'';
+let aPer='ledger',aLedF='all',aInvW='';
 function aRange(){
   if(aPer==='month'){const m=$('#a-mon').value||todayStr().slice(0,7);return{from:m+'-01',to:m+'-31',label:monLabel(m),m}}
   if(aPer==='all')return{from:'',to:'',label:'All time'};
@@ -1390,7 +1392,7 @@ function accTotals(R){
   const comm=r2(pt.reduce((s,t)=>s+num(t.comm),0));
   const cRec=t=>{const g=calc(t).gross,cm=num(t.comm);return g>0?r2(cm*Math.min(1,(num(t.recvAmt)+num(t.tdsAmt))/g)):0};
   const commRec=r2(pt.reduce((s,t)=>s+cRec(t),0)),commPend=r2(comm-commRec);
-  const rec=sm('recv'),paid=sm('paid'),wd=sm('wd'),inv=sm('inv'),ret=sm('ret');
+  const rec=sm('recv'),paid=sm('paid'),wd=sm('wd'),inv=sm('inv'),ret=sm('ret'),retP=r2(inL.filter(r=>r.type==='ret'&&r.rtype!=='principal').reduce((s,r)=>s+r.amt,0));
   const before=L.filter(r=>R.from&&r.date<R.from);
   const opening=r2(num(db.settings.openAmt)+before.reduce((s,r)=>s+(LIN(r.type)?r.amt:-r.amt),0));
   const closing=r2(opening+rec+ret-paid-wd-inv);
@@ -1403,7 +1405,7 @@ function accTotals(R){
   const gNet=Math.max(0,r2(gOut-gIn-gRcm)),gCarry=Math.max(0,r2(gIn+gRcm-gOut));
   const gUnset=gt.filter(t=>!t.tBill).length,gMix=gt.filter(t=>t.taxMode==='RCM'&&t.tBill==='GST').length;
   const billedPend=r2(db.invoices.filter(i=>i.status!=='cancelled').reduce((s,i)=>s+Math.max(0,invPaid(i).out),0)),billedN=db.invoices.filter(i=>i.status!=='cancelled'&&invPaid(i).out>1).length;
-  return{L,inL,comm,rec,paid,wd,inv,ret,opening,closing,toCollect:r2(toCollect),toPay:r2(toPay),surplus:r2(commRec-wd+ret),commRec,commPend,surplusIf:r2(comm-wd+ret),billedPend,billedN,gOut,gIn,gRcm,gNet,gCarry,gUnset,gMix,gst:r2(gNet+gRcm)};
+  return{L,inL,comm,rec,paid,wd,inv,ret,retP,opening,closing,toCollect:r2(toCollect),toPay:r2(toPay),surplus:r2(commRec-wd+retP),commRec,commPend,surplusIf:r2(comm-wd+retP),billedPend,billedN,gOut,gIn,gRcm,gNet,gCarry,gUnset,gMix,gst:r2(gNet+gRcm)};
 }
 function gstRecov(){   // GST already paid to the government but not yet received from clients (GST part of unpaid bills of the months for which GST was paid)
   const invM=t=>{const iv=t.invoiceNo&&(db.invoices.find(i=>i.id===t.invoiceId&&i.status!=='cancelled'));return ((iv&&iv.date)||(t.invoiceNo&&t.billedOn)||t.date||'').slice(0,7)};
@@ -1440,8 +1442,8 @@ function renderAcc(){
    '<div class="stat"><small>Total To Pay (all trips)</small><strong class="red">'+inr(T.toPay)+'</strong></div>'+
    '<div class="stat" style="grid-column:1/3"><small>Estimated GST Payable</small><strong class="red">'+inr(T.gst)+'</strong></div>'+
    '<div class="stat" style="grid-column:1/3"><small>GST recovery pending (paid to govt, not yet received)</small><strong class="red">'+inr(GR.tot)+'</strong></div></div>';
-  h+='<div class="mc" style="margin-top:12px"><h3>🏦 Surplus / Deficit — total (all time)</h3><div class="kv"><span>Commission Earned</span><b>'+inr2(A.comm)+'</b></div><div class="kv"><span>Commission Received</span><b class="grn">'+inr2(A.commRec)+'</b></div><div class="kv"><span>Commission Pending</span><b class="red">'+inr2(A.commPend)+'</b></div><div class="kv"><span>Personal Withdrawals</span><b>'+inr2(A.wd)+'</b></div><div class="kv"><span>Investment Returns (reduce deficit)</span><b class="grn">'+inr2(A.ret)+'</b></div><div class="kv"><span><b>'+sd[0]+'</b> (Received − Withdrawals + Returns)</span><b class="'+sd[1]+'">'+inr2(Math.abs(A.surplus))+'</b></div><div class="kv"><span>If pending commission is collected</span><b class="'+(A.surplusIf<0?'red':'grn')+'">'+(A.surplusIf<0?'Deficit ':'Surplus ')+inr2(Math.abs(A.surplusIf))+'</b></div><div class="note">This is the overall figure — it does not change with the month selected above. Commission received is the share of each trip\'s commission covered by the payments received on it (GST excluded).</div></div>';
-  h+='<div class="mc"><h3>📈 Investments (all time)</h3><div class="kv"><span>Invested (out of bank)</span><b>'+inr2(A.inv)+'</b></div><div class="kv"><span>Returns received</span><b class="grn">'+inr2(A.ret)+'</b></div><div class="kv"><span><b>Net invested</b> (Invested − Returns)</span><b>'+inr2(r2(A.inv-A.ret))+'</b></div><div class="note">Add entries with “＋ Investment / Return” in the Bank Ledger. Investments reduce the bank balance; returns add to it and reduce the deficit.</div></div>';
+  h+='<div class="mc" style="margin-top:12px"><h3>🏦 Surplus / Deficit — total (all time)</h3><div class="kv"><span>Commission Earned</span><b>'+inr2(A.comm)+'</b></div><div class="kv"><span>Commission Received</span><b class="grn">'+inr2(A.commRec)+'</b></div><div class="kv"><span>Commission Pending</span><b class="red">'+inr2(A.commPend)+'</b></div><div class="kv"><span>Personal Withdrawals</span><b>'+inr2(A.wd)+'</b></div><div class="kv"><span>Investment profit / interest (reduces deficit)</span><b class="grn">'+inr2(A.retP)+'</b></div><div class="kv"><span><b>'+sd[0]+'</b> (Received − Withdrawals + Investment profit)</span><b class="'+sd[1]+'">'+inr2(Math.abs(A.surplus))+'</b></div><div class="kv"><span>If pending commission is collected</span><b class="'+(A.surplusIf<0?'red':'grn')+'">'+(A.surplusIf<0?'Deficit ':'Surplus ')+inr2(Math.abs(A.surplusIf))+'</b></div><div class="note">This is the overall figure — it does not change with the month selected above. Commission received is the share of each trip\'s commission covered by the payments received on it (GST excluded).</div></div>';
+  h+=invCardHTML();
   h+='<div class="mc"><h3>🧮 Estimated GST Payable</h3>'+
    '<div class="kv"><span>GST charged to clients</span><b>'+inr2(T.gOut)+'</b></div>'+
    '<div class="kv"><span>Less: GST on transporter bills</span><b>− '+inr2(T.gIn)+'</b></div>'+
@@ -1453,8 +1455,8 @@ function renderAcc(){
    '<div class="note" style="color:var(--red)"><b>Estimated only — not a verified statutory GST liability.</b> Rates and credit rules depend on your registration. Confirm with your CA before filing.</div></div>';
   h+='<div class="mc"><h3>🏦 Bank Ledger</h3><div class="kv"><span>Opening balance ('+(R.from?fmtD(R.from):fmtD(db.settings.ledgerStart))+')</span><b>'+inr2(T.opening)+'</b></div>'+
    '<div class="mini"><button class="btn2 k" data-aa="open">✏ Opening balance</button></div>'+
-   '<div class="grid" style="margin-top:10px;gap:8px"><button class="btn2 g" data-aa="rcv">＋ Receive from client</button><button class="btn2 y" data-aa="pay">＋ Pay transporter</button><button class="btn2 r" data-aa="wd">＋ Personal withdrawal</button><button class="btn2 k" data-aa="oth">＋ Other entry</button><button class="btn2 g" data-aa="inv" style="grid-column:1/3;background:#5e35b1">📈 ＋ Investment / Return</button></div>';
-  const rows=T.inL;
+   '<div class="grid" style="margin-top:10px;gap:8px"><button class="btn2 g" data-aa="rcv">＋ Receive from client</button><button class="btn2 y" data-aa="pay">＋ Pay transporter</button><button class="btn2 r" data-aa="wd">＋ Personal withdrawal</button><button class="btn2 k" data-aa="oth">＋ Other entry</button><button class="btn2 g" data-aa="inv" style="background:#5e35b1">📈 ＋ Investment</button><button class="btn2 g" data-aa="ret" style="background:#5e35b1">💰 ＋ Return</button></div><div style="margin-top:8px"><select id="a-ledf"><option value="all"'+(aLedF==='all'?' selected':'')+'>Show: all entries</option><option value="inv"'+(aLedF==='inv'?' selected':'')+'>Show: investment entries only</option></select></div>';
+  const rows=aLedF==='inv'?T.inL.filter(r=>r.type==='inv'||r.type==='ret'):T.inL;
   h+='<div style="margin-top:10px">'+(rows.length?rows.slice().reverse().map(r=>
     '<div class="mrow" style="align-items:flex-start;flex-wrap:wrap"><span style="flex:1;min-width:60%"><b>'+fmtD(r.date)+'</b> · '+LT[r.type]+(r.src==='trip'?' 🔗':'')+'<br><small style="color:var(--mu)">'+esc(r.remarks||'')+'</small></span><span style="text-align:right;white-space:nowrap"><b class="'+(LIN(r.type)?'grn':'red')+'">'+(LIN(r.type)?'+':'−')+inr2(r.amt)+'</b><br><small>Bal '+inr2(r.bal)+'</small></span><button class="btn2" data-aa="led" data-id="'+esc(r.id)+'">Edit</button></div>').join(''):'<div class="note">No ledger entries in this period.</div>')+'</div>';
   h+='<div class="kv" style="margin-top:8px"><span><b>Closing balance</b></span><b>'+inr2(T.closing)+'</b></div><div class="note">Closing = Opening + Received + Investment Returns − Payments Made − Personal Withdrawals − Investments. 🔗 = created from a trip / invoice payment.</div></div>';
@@ -1497,6 +1499,7 @@ function renderAcc(){
 }
 $('#a-per').addEventListener('change',()=>{aPer=$('#a-per').value;renderAcc()});
 $('#a-mon').addEventListener('change',renderAcc);
+$('#v-acc').addEventListener('change',e=>{if(e.target.id==='a-ledf'){aLedF=e.target.value;renderAcc()}else if(e.target.id==='a-invw'){aInvW=e.target.value;renderAcc()}});
 $('#v-acc').addEventListener('click',e=>{
   const b=e.target.closest('[data-aa]');if(!b)return;
   const a=b.dataset.aa;
@@ -1504,7 +1507,9 @@ $('#v-acc').addEventListener('click',e=>{
   else if(a==='rcv')payModal('r');
   else if(a==='pay')payModal('p');
   else if(a==='wd')manualModal(null,'wd');
-  else if(a==='inv')manualModal(null,'inv');
+  else if(a==='inv')invModal(null,'inv');
+  else if(a==='ret')invModal(null,'ret');
+  else if(a==='invm')invModal(b.dataset.id);
   else if(a==='oth')manualModal(null,'recv');
   else if(a==='led')editLedger(b.dataset.id);
   else if(a==='out')outModal(b.dataset.ty,b.dataset.k);
@@ -1554,11 +1559,85 @@ function openingModal(){
     };
   });
 }
+
+function invStats(e){
+  const rets=db.ledger.filter(x=>x.type==='ret'&&x.invId===e.id);
+  const invested=invNoMoney(e)?0:num(e.amt);
+  const profit=r2(rets.filter(x=>x.rtype!=='principal').reduce((s,x)=>s+num(x.amt),0));
+  const prin=r2(rets.filter(x=>x.rtype==='principal').reduce((s,x)=>s+num(x.amt),0));
+  const back=r2(profit+prin),still=e.closed?0:Math.max(0,r2(invested-prin));
+  return{invested,profit,prin,back,still,pl:e.closed?r2(back-invested):profit,rets};
+}
+function invCardHTML(){
+  const all=db.ledger.filter(x=>x.type==='inv').sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const who=[...new Set(all.map(x=>x.who).filter(Boolean))];
+  const list=aInvW?all.filter(x=>x.who===aInvW):all;
+  const S=list.map(invStats),sum=k=>r2(S.reduce((s,x)=>s+x[k],0));
+  const orph=db.ledger.filter(x=>x.type==='ret'&&!db.ledger.some(i=>i.id===x.invId&&i.type==='inv'));
+  let h='<div class="mc"><h3>📈 Investments</h3>'+(who.length?'<select id="a-invw"><option value="">All applicants</option>'+who.map(w=>'<option'+(w===aInvW?' selected':'')+'>'+esc(w)+'</option>').join('')+'</select>':'')+
+   '<div class="kv"><span>Invested (out of bank)</span><b>'+inr2(sum('invested'))+'</b></div><div class="kv"><span>Returns received</span><b class="grn">'+inr2(sum('back'))+'</b></div><div class="kv"><span>Profit / interest received</span><b class="grn">'+inr2(sum('profit'))+'</b></div><div class="kv"><span><b>Still invested</b></span><b>'+inr2(sum('still'))+'</b></div>';
+  h+=list.length?list.map((e,k)=>{const x=S[k],ip=e.ipo;
+    return '<div class="mrow" style="align-items:flex-start;flex-wrap:wrap"><span style="flex:1;min-width:60%"><b>'+esc(e.name||'Investment')+'</b> · '+esc(e.itype||'')+(e.who?' · '+esc(e.who):'')+' · '+(ip&&ip.status&&e.itype==='IPO'?esc(ip.status):(e.closed?'Closed':'Active'))+(e.closed&&ip?' · Closed':'')+'<br><small style="color:var(--mu)">'+fmtD(e.date)+' · In '+inr(x.invested)+' · Back '+inr(x.back)+' · Still in '+inr(x.still)+' · '+(e.closed?'P/L ':'Profit ')+'<b class="'+(x.pl<0?'red':'grn')+'">'+inr(x.pl)+'</b>'+(e.platform?' · '+esc(e.platform):'')+'</small></span><button class="btn2" data-aa="invm" data-id="'+esc(e.id)+'">Edit</button></div>'}).join(''):'<div class="note">No investments yet. Use “＋ Investment” in the Bank Ledger.</div>';
+  if(orph.length)h+='<div class="note" style="color:var(--red)">'+orph.length+' return(s) are not linked to an investment — edit them in the ledger and pick the investment.</div>';
+  return h+'<div class="note">Investment reduces the bank balance. Return adds to it: <b>Profit / interest</b> also reduces your deficit; <b>Principal back</b> does not. IPO money leaves the bank only when shares are allotted.</div></div>';
+}
+function invModal(id,kind){
+  const e=id?db.ledger.find(x=>x.id===id):null;kind=e?e.type:kind;
+  const invs=db.ledger.filter(x=>x.type==='inv');
+  const names=[...new Set(invs.map(x=>x.who).filter(Boolean))],ip=(e&&e.ipo)||{};
+  const IT=['Mutual Fund','Stocks / Shares','IPO','FD / RD','Gold','Real Estate','Chit / Scheme','Other'];
+  const opt=(a,v)=>a.map(x=>'<option'+(x===v?' selected':'')+'>'+esc(x)+'</option>').join('');
+  const base='<label>Date</label><input id="i-d" type="date" value="'+(e?e.date:todayStr())+'"><label>Amount ₹</label><input id="i-a" type="number" inputmode="decimal" value="'+(e&&e.amt?e.amt:'')+'"><label>Ref / UTR no.</label><input id="i-ref" value="'+esc(e&&e.ref||'')+'"><label>Remarks</label><input id="i-r" value="'+esc(e&&e.remarks||'')+'">';
+  let h;
+  if(kind==='inv')h='<h3>'+(e?'✏ Edit investment':'📈 Investment (money out)')+'</h3><label>Investment name / scheme</label><input id="i-n" value="'+esc(e&&e.name||'')+'" placeholder="e.g. HDFC Flexi Cap, SBI FD, company name"><label>Type</label><select id="i-t">'+opt(IT,e&&e.itype||'Mutual Fund')+'</select>'+
+   '<label>Applicant / name</label><input id="i-w" list="i-wl" value="'+esc(e&&e.who||'')+'" placeholder="Name"><datalist id="i-wl">'+names.map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist><label>Platform / broker / bank</label><input id="i-p" value="'+esc(e&&e.platform||'')+'" placeholder="e.g. Zerodha, Groww, SBI">'+
+   '<div id="i-ipo" style="display:none;border:1px solid var(--bd);border-radius:10px;padding:8px;margin-top:8px"><b>IPO details</b><div class="row2"><div><label>Lots applied</label><input id="o-lots" type="number" inputmode="decimal" value="'+esc(ip.lots||'')+'"></div><div><label>Shares applied</label><input id="o-sh" type="number" inputmode="decimal" value="'+esc(ip.applied||'')+'"></div></div><div class="row2"><div><label>Issue price ₹</label><input id="o-pr" type="number" inputmode="decimal" value="'+esc(ip.price||'')+'"></div><div><label>Status</label><select id="o-st">'+opt(['Applied','Allotted','Partly allotted','Not allotted'],ip.status||'Applied')+'</select></div></div><div class="row2"><div><label>Shares allotted</label><input id="o-al" type="number" inputmode="decimal" value="'+esc(ip.allotted||'')+'"></div><div><label>Listing date</label><input id="o-ld" type="date" value="'+esc(ip.listDate||'')+'"></div></div><label>Listing price ₹</label><input id="o-lp" type="number" inputmode="decimal" value="'+esc(ip.listPrice||'')+'"><div class="note" style="margin:6px 0 0">Money leaves the bank only when status is Allotted / Partly allotted. Amount = allotted shares × issue price.</div></div>'+
+   '<label>Maturity date (optional)</label><input id="i-m" type="date" value="'+esc(e&&e.maturity||'')+'">'+base+(e?'<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="i-c" style="width:auto"'+(e.closed?' checked':'')+'> Closed (fully sold / matured)</label>':'');
+  else{
+    if(!invs.length)return toast('Add an investment first');
+    h='<h3>'+(e?'✏ Edit return':'💰 Return (money in)')+'</h3><label>From which investment</label><select id="i-i">'+invs.map(x=>'<option value="'+esc(x.id)+'"'+(e&&e.invId===x.id?' selected':'')+'>'+esc(invLabel(x)||'Investment')+' · '+fmtD(x.date)+'</option>').join('')+'</select><label>Return type</label><select id="i-rt"><option value="profit">Profit / interest / dividend</option><option value="principal">Principal back (sale / maturity)</option></select>'+base+
+     '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="i-c" style="width:auto"> This closes the investment</label><div class="note">Profit also reduces your deficit. Principal back only adds to the bank balance.</div>';
+  }
+  h+='<div class="row2"><button class="big gry" id="i-no" style="margin-top:12px">Cancel</button><button class="big" id="i-ok" style="margin-top:12px">Save</button></div>'+(e?'<button class="big" id="i-del" style="background:var(--red);height:46px;margin-top:10px">🗑 Delete</button>':'');
+  modal(h,m=>{
+    const q=x=>m.querySelector(x);
+    if(kind==='ret')q('#i-rt').value=e&&e.rtype||'profit';
+    const tog=()=>{const o=q('#i-ipo');if(o)o.style.display=q('#i-t').value==='IPO'?'':'none'};
+    if(kind==='inv'){q('#i-t').onchange=tog;tog();
+      const calc2=()=>{if(q('#i-t').value!=='IPO')return;const st=q('#o-st').value,pr=num(q('#o-pr').value),al=st==='Allotted'?(num(q('#o-al').value)||num(q('#o-sh').value)):num(q('#o-al').value);
+        if(st==='Applied'||st==='Not allotted')q('#i-a').value='';else if(pr&&al)q('#i-a').value=r2(pr*al)};
+      ['#o-st','#o-pr','#o-al','#o-sh'].forEach(x=>q(x).addEventListener('change',calc2))}
+    q('#i-no').onclick=closeModal;
+    q('#i-ok').onclick=()=>{
+      const d=q('#i-d').value,a=r2(num(q('#i-a').value));
+      if(!d)return toast('Pick a date');
+      const o={type:kind,date:d,amt:a,ref:q('#i-ref').value.trim(),remarks:q('#i-r').value.trim()};
+      if(kind==='inv'){
+        o.name=q('#i-n').value.trim();if(!o.name)return toast('Enter investment name');
+        o.itype=q('#i-t').value;o.who=q('#i-w').value.trim();o.platform=q('#i-p').value.trim();o.maturity=q('#i-m').value;
+        if(o.itype==='IPO'){o.ipo={lots:q('#o-lots').value,applied:q('#o-sh').value,price:q('#o-pr').value,status:q('#o-st').value,allotted:q('#o-al').value,listDate:q('#o-ld').value,listPrice:q('#o-lp').value}}else o.ipo=null;
+        if(!invNoMoney(o)&&!(a>0))return toast('Enter an amount');
+        if(!invNoMoney(o)&&d<db.settings.ledgerStart)return toast('Ledger starts on '+fmtD(db.settings.ledgerStart));
+        if(e)o.closed=q('#i-c').checked;
+      }else{
+        if(!(a>0))return toast('Enter an amount');if(d<db.settings.ledgerStart)return toast('Ledger starts on '+fmtD(db.settings.ledgerStart));
+        o.invId=q('#i-i').value;o.rtype=q('#i-rt').value;
+      }
+      if(e)Object.assign(e,o);else db.ledger.push(Object.assign({id:'L'+uid(),created:Date.now()},o));
+      if(kind==='ret'&&q('#i-c').checked){const iv=db.ledger.find(x=>x.id===o.invId);if(iv)iv.closed=true}
+      saveDB();closeModal();toast('✅ Saved');renderAcc();
+    };
+    const dl=q('#i-del');if(dl)dl.onclick=()=>{
+      if(kind==='inv'&&db.ledger.some(x=>x.type==='ret'&&x.invId===id))return toast('Delete its returns first');
+      ask('Delete this entry?','Delete',()=>{db.ledger=db.ledger.filter(x=>x.id!==id);saveDB();renderAcc()},true)};
+  });
+}
 function manualModal(id,type){
   const e=id?db.ledger.find(x=>x.id===id):null;type=e?e.type:type;
-  modal('<h3>'+(e?'✏ Edit entry':'➕ Bank entry')+'</h3><label>Type</label><select id="l-t"><option value="recv">Payment Received</option><option value="paid">Payment Made</option><option value="wd">Personal Withdrawal</option><option value="inv">Investment Made (money out)</option><option value="ret">Investment Return (money in)</option></select>'+
+  if(type==='inv'||type==='ret')return invModal(id,type);
+  modal('<h3>'+(e?'✏ Edit entry':'➕ Bank entry')+'</h3><label>Type</label><select id="l-t"><option value="recv">Payment Received</option><option value="paid">Payment Made</option><option value="wd">Personal Withdrawal</option></select>'+
    '<label>Date</label><input id="l-d" type="date" value="'+(e?e.date:todayStr())+'"><label>Amount ₹</label><input id="l-a" type="number" inputmode="decimal" value="'+(e?e.amt:'')+'"><label>Remarks</label><input id="l-r" value="'+esc(e?e.remarks:'')+'" placeholder="e.g. advance from client, diesel, salary, mutual fund, FD, share sale…">'+
-   '<div class="note">Use this for money not tied to a trip. To settle trips, use “Receive from client” / “Pay transporter”. <b>Investment Made</b> reduces the bank balance. <b>Investment Return</b> adds to the bank balance and reduces your deficit.</div>'+
+   '<div class="note">Use this for money not tied to a trip. To settle trips, use “Receive from client” / “Pay transporter”.</div>'+
    '<div class="row2"><button class="big gry" id="l-no" style="margin-top:12px">Cancel</button><button class="big" id="l-ok" style="margin-top:12px">Save</button></div>'+(e?'<button class="big" id="l-del" style="background:var(--red);height:46px;margin-top:10px">🗑 Delete entry</button>':''),m=>{
     m.querySelector('#l-t').value=type;
     m.querySelector('#l-no').onclick=closeModal;
