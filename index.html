@@ -373,6 +373,9 @@ function loadDB(){
   db.settings.series=Object.assign(ds.series,(s.settings&&s.settings.series)||{});
   ['clients','drivers','bas','ledger','invoices'].forEach(k=>{if(!Array.isArray(db[k]))db[k]=[]});
   if(!db.settings.gstOver||typeof db.settings.gstOver!=='object')db.settings.gstOver={};
+  if(!db.settings.octGstFix){db.settings.octGstFix=true;   // one-time: owner asked to remove the Oct-2026 GST payment of 28,029 (never left the bank); a copy is kept in settings.removedLedger
+    const x=db.ledger.filter(e=>e.gst&&e.gstMonth==='2026-10'&&Math.abs(num(e.amt)-28029)<0.01&&e.date==='2026-10-14');
+    if(x.length){db.settings.removedLedger=(db.settings.removedLedger||[]).concat(x);db.ledger=db.ledger.filter(e=>!x.includes(e))}}
   if(!db.settings.gstSeeded){db.settings.gstSeeded=true;if(db.settings.gstOver['2026-11']===undefined)db.settings.gstOver['2026-11']=57334}   // November GST payable entered by the owner (includes earlier bills made outside the app)
   if(!db.settings.openSet&&['2026-10-01','2026-11-15'].includes(db.settings.ledgerStart))db.settings.ledgerStart='2026-09-15'; // opening balance not entered yet: start ledger on 15 Sep
 }
