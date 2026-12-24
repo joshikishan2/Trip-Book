@@ -1352,7 +1352,7 @@ const LT={recv:'Payment Received',paid:'Payment Made',wd:'Personal Withdrawal',i
 const LIN=ty=>ty==='recv'||ty==='ret';   // money coming into the bank
 function ledgerRows(){
   const start=db.settings.ledgerStart,rows=[],G={};
-  db.ledger.forEach(e=>{if(e.date>=start&&!invNoMoney(e)){const r=Object.assign({},e,{src:'manual'});if(e.type==='inv'||e.type==='ret'){const lb=invLabel(e.type==='inv'?e:db.ledger.find(x=>x.id===e.invId));r.remarks=[lb,e.type==='ret'?(e.rtype==='principal'?'Principal back':'Profit'):'',e.remarks].filter(Boolean).join(' · ')}rows.push(r)}});
+  db.ledger.forEach(e=>{if(e.date>=start&&!(e.type==='inv'&&!(num(e.amt)>0))){const r=Object.assign({},e,{src:'manual'});if(e.type==='inv'||e.type==='ret'){const lb=invLabel(e.type==='inv'?e:db.ledger.find(x=>x.id===e.invId));r.remarks=[lb,e.type==='ret'?(e.rtype==='principal'?'Principal back':'Profit'):'',e.remarks].filter(Boolean).join(' · ')}rows.push(r)}});
   trips.forEach(t=>{[['recvs','recv'],['paids','paid']].forEach(([k,ty])=>{(t[k]||[]).forEach(p=>{
     if(!p.bank||!(p.date>=start)||!(num(p.amt)>0))return;
     const key=ty+':'+(p.grp||p.id);
@@ -1369,7 +1369,7 @@ function ledgerRows(){
   rows.forEach(r=>{bal=r2(bal+(LIN(r.type)?r.amt:-r.amt));r.bal=bal});
   return rows;
 }
-const invNoMoney=e=>e&&e.type==='inv'&&e.ipo&&(e.ipo.status==='Applied'||e.ipo.status==='Not allotted');
+const invNoMoney=e=>false;   // every investment (IPO included) is money out of the bank from the day it is transferred
 const invLabel=e=>e?((e.name||'')+(e.who?' ('+e.who+')':'')).trim():'';
 let aPer='ledger',aLedF='all',aInvW='';
 function aRange(){
@@ -1579,7 +1579,7 @@ function invCardHTML(){
   h+=list.length?list.map((e,k)=>{const x=S[k],ip=e.ipo;
     return '<div class="mrow" style="align-items:flex-start;flex-wrap:wrap"><span style="flex:1;min-width:60%"><b>'+esc(e.name||'Investment')+'</b> · '+esc(e.itype||'')+(e.who?' · '+esc(e.who):'')+' · '+(ip&&ip.status&&e.itype==='IPO'?esc(ip.status):(e.closed?'Closed':'Active'))+(e.closed&&ip?' · Closed':'')+'<br><small style="color:var(--mu)">'+fmtD(e.date)+' · In '+inr(x.invested)+' · Back '+inr(x.back)+' · Still in '+inr(x.still)+' · '+(e.closed?'P/L ':'Profit ')+'<b class="'+(x.pl<0?'red':'grn')+'">'+inr(x.pl)+'</b>'+(e.platform?' · '+esc(e.platform):'')+'</small></span><button class="btn2" data-aa="invm" data-id="'+esc(e.id)+'">Edit</button></div>'}).join(''):'<div class="note">No investments yet. Use “＋ Investment” in the Bank Ledger.</div>';
   if(orph.length)h+='<div class="note" style="color:var(--red)">'+orph.length+' return(s) are not linked to an investment — edit them in the ledger and pick the investment.</div>';
-  return h+'<div class="note">Investment reduces the bank balance. Return adds to it: <b>Profit / interest</b> also reduces your deficit; <b>Principal back</b> does not. IPO money leaves the bank only when shares are allotted.</div></div>';
+  return h+'<div class="note">Investment reduces the bank balance. Return adds to it: <b>Profit / interest</b> also reduces your deficit; <b>Principal back</b> does not. Money transferred out for an IPO is deducted at once; if it comes back (not allotted / refund), add it as Return → Principal back.</div></div>';
 }
 function invModal(id,kind){
   const e=id?db.ledger.find(x=>x.id===id):null;kind=e?e.type:kind;
@@ -1591,7 +1591,7 @@ function invModal(id,kind){
   let h;
   if(kind==='inv')h='<h3>'+(e?'✏ Edit investment':'📈 Investment (money out)')+'</h3><label>Investment name / scheme</label><input id="i-n" value="'+esc(e&&e.name||'')+'" placeholder="e.g. HDFC Flexi Cap, SBI FD, company name"><label>Type</label><select id="i-t">'+opt(IT,e&&e.itype||'Mutual Fund')+'</select>'+
    '<label>Applicant / name</label><input id="i-w" list="i-wl" value="'+esc(e&&e.who||'')+'" placeholder="Name"><datalist id="i-wl">'+names.map(n=>'<option value="'+esc(n)+'">').join('')+'</datalist><label>Platform / broker / bank</label><input id="i-p" value="'+esc(e&&e.platform||'')+'" placeholder="e.g. Zerodha, Groww, SBI">'+
-   '<div id="i-ipo" style="display:none;border:1px solid var(--bd);border-radius:10px;padding:8px;margin-top:8px"><b>IPO details</b><div class="row2"><div><label>Lots applied</label><input id="o-lots" type="number" inputmode="decimal" value="'+esc(ip.lots||'')+'"></div><div><label>Shares applied</label><input id="o-sh" type="number" inputmode="decimal" value="'+esc(ip.applied||'')+'"></div></div><div class="row2"><div><label>Issue price ₹</label><input id="o-pr" type="number" inputmode="decimal" value="'+esc(ip.price||'')+'"></div><div><label>Status</label><select id="o-st">'+opt(['Applied','Allotted','Partly allotted','Not allotted'],ip.status||'Applied')+'</select></div></div><div class="row2"><div><label>Shares allotted</label><input id="o-al" type="number" inputmode="decimal" value="'+esc(ip.allotted||'')+'"></div><div><label>Listing date</label><input id="o-ld" type="date" value="'+esc(ip.listDate||'')+'"></div></div><label>Listing price ₹</label><input id="o-lp" type="number" inputmode="decimal" value="'+esc(ip.listPrice||'')+'"><div class="note" style="margin:6px 0 0">Money leaves the bank only when status is Allotted / Partly allotted. Amount = allotted shares × issue price.</div></div>'+
+   '<div id="i-ipo" style="display:none;border:1px solid var(--bd);border-radius:10px;padding:8px;margin-top:8px"><b>IPO details</b><div class="row2"><div><label>Lots applied</label><input id="o-lots" type="number" inputmode="decimal" value="'+esc(ip.lots||'')+'"></div><div><label>Shares applied</label><input id="o-sh" type="number" inputmode="decimal" value="'+esc(ip.applied||'')+'"></div></div><div class="row2"><div><label>Issue price ₹</label><input id="o-pr" type="number" inputmode="decimal" value="'+esc(ip.price||'')+'"></div><div><label>Status</label><select id="o-st">'+opt(['Applied','Allotted','Partly allotted','Not allotted'],ip.status||'Applied')+'</select></div></div><div class="row2"><div><label>Shares allotted</label><input id="o-al" type="number" inputmode="decimal" value="'+esc(ip.allotted||'')+'"></div><div><label>Listing date</label><input id="o-ld" type="date" value="'+esc(ip.listDate||'')+'"></div></div><label>Listing price ₹</label><input id="o-lp" type="number" inputmode="decimal" value="'+esc(ip.listPrice||'')+'"><div class="note" style="margin:6px 0 0">Amount = the money you transferred out for this IPO (it is deducted from the bank right away). If not allotted or only partly allotted, add the refund that comes back with ＋ Return → Principal back.</div></div>'+
    '<label>Maturity date (optional)</label><input id="i-m" type="date" value="'+esc(e&&e.maturity||'')+'">'+base+(e?'<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="i-c" style="width:auto"'+(e.closed?' checked':'')+'> Closed (fully sold / matured)</label>':'');
   else{
     if(!invs.length)return toast('Add an investment first');
@@ -1604,9 +1604,8 @@ function invModal(id,kind){
     if(kind==='ret')q('#i-rt').value=e&&e.rtype||'profit';
     const tog=()=>{const o=q('#i-ipo');if(o)o.style.display=q('#i-t').value==='IPO'?'':'none'};
     if(kind==='inv'){q('#i-t').onchange=tog;tog();
-      const calc2=()=>{if(q('#i-t').value!=='IPO')return;const st=q('#o-st').value,pr=num(q('#o-pr').value),al=st==='Allotted'?(num(q('#o-al').value)||num(q('#o-sh').value)):num(q('#o-al').value);
-        if(st==='Applied'||st==='Not allotted')q('#i-a').value='';else if(pr&&al)q('#i-a').value=r2(pr*al)};
-      ['#o-st','#o-pr','#o-al','#o-sh'].forEach(x=>q(x).addEventListener('change',calc2))}
+      const calc2=()=>{if(q('#i-t').value!=='IPO')return;const pr=num(q('#o-pr').value),ap=num(q('#o-sh').value);if(pr&&ap&&!num(q('#i-a').value))q('#i-a').value=r2(pr*ap)};
+      ['#o-pr','#o-sh'].forEach(x=>q(x).addEventListener('change',calc2))}
     q('#i-no').onclick=closeModal;
     q('#i-ok').onclick=()=>{
       const d=q('#i-d').value,a=r2(num(q('#i-a').value));
@@ -1616,8 +1615,8 @@ function invModal(id,kind){
         o.name=q('#i-n').value.trim();if(!o.name)return toast('Enter investment name');
         o.itype=q('#i-t').value;o.who=q('#i-w').value.trim();o.platform=q('#i-p').value.trim();o.maturity=q('#i-m').value;
         if(o.itype==='IPO'){o.ipo={lots:q('#o-lots').value,applied:q('#o-sh').value,price:q('#o-pr').value,status:q('#o-st').value,allotted:q('#o-al').value,listDate:q('#o-ld').value,listPrice:q('#o-lp').value}}else o.ipo=null;
-        if(!invNoMoney(o)&&!(a>0))return toast('Enter an amount');
-        if(!invNoMoney(o)&&d<db.settings.ledgerStart)return toast('Ledger starts on '+fmtD(db.settings.ledgerStart));
+        if(!(a>0))return toast('Enter the amount transferred');
+        if(d<db.settings.ledgerStart)return toast('Ledger starts on '+fmtD(db.settings.ledgerStart));
         if(e)o.closed=q('#i-c').checked;
       }else{
         if(!(a>0))return toast('Enter an amount');if(d<db.settings.ledgerStart)return toast('Ledger starts on '+fmtD(db.settings.ledgerStart));
@@ -1625,7 +1624,7 @@ function invModal(id,kind){
       }
       if(e)Object.assign(e,o);else db.ledger.push(Object.assign({id:'L'+uid(),created:Date.now()},o));
       if(kind==='ret'&&q('#i-c').checked){const iv=db.ledger.find(x=>x.id===o.invId);if(iv)iv.closed=true}
-      saveDB();closeModal();toast('✅ Saved');renderAcc();
+      saveDB();closeModal();toast(kind==='inv'&&o.ipo&&(o.ipo.status==='Not allotted'||o.ipo.status==='Partly allotted')?'✅ Saved — add the refund with ＋ Return → Principal back':'✅ Saved');renderAcc();
     };
     const dl=q('#i-del');if(dl)dl.onclick=()=>{
       if(kind==='inv'&&db.ledger.some(x=>x.type==='ret'&&x.invId===id))return toast('Delete its returns first');
