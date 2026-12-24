@@ -921,6 +921,7 @@ function mSet(){
   '<div class="mc"><h3>📤 Export (Excel / CSV)</h3><div class="row2"><div><label style="margin-top:0">From</label><input id="x-from" type="date"></div><div><label style="margin-top:0">To</label><input id="x-to" type="date"></div></div>'+
    '<button class="big" id="x-xls">📊 Excel (.xlsx) — Save / Send</button><button class="big alt" id="x-csv">📄 CSV (for Google Sheets) — Save / Send</button><button class="big alt" id="x-share">⬇ Direct download Excel (if above doesn\'t work)</button><p class="note">Tap Excel or CSV and your phone\'s Share menu opens — choose "Drive" or "Files" to save it, or "WhatsApp"/"Gmail" to send it.</p>'+
    '<label>📒 Party-wise Ledger (uses the From / To dates above)</label><select id="lg-k"><option value="co">Company wise</option><option value="tr">Transporter wise</option><option value="ba">B.A wise</option><option value="term">Terminal wise</option><option value="from">From (place) wise</option><option value="tt">TT (vehicle) wise</option></select><select id="lg-p" style="margin-top:8px"></select><button class="big" id="lg-go" type="button">📒 Download Ledger (Excel)</button></div>'+
+  '<div class="mc"><h3>🏦 Bank Ledger</h3><div class="note" style="margin:0">All bank entries (trip payments, manual entries, GST, withdrawals, investments) with running balance. Uses the From / To dates above.</div><button class="big" id="bl-go" type="button">🏦 Download Bank Ledger (Excel)</button></div>'+
   syncCardHTML()+
   '<div class="mc"><h3>💾 Backup / Restore</h3><button class="big alt" id="b-save" style="margin-top:0">⬇ Save Backup (JSON)</button><button class="big alt" id="b-load">⬆ Restore Backup</button><input type="file" id="b-file" accept=".json,application/json" style="display:none"><button class="big alt" id="b-pre">⬇ Save pre-upgrade safety copy</button>'+
    '<p class="note">⚠ Data is stored only in this phone\'s browser. Take a backup weekly and save it on WhatsApp/Drive. Backup includes trips, clients, drivers, B.A, bank ledger, invoices and master lists.</p><p class="note" id="stor"></p></div>';
@@ -942,6 +943,7 @@ function mSet(){
   {const fillP=()=>{const k=$('#lg-k').value,ks=[...new Set(trips.map(t=>ledKey(t,k)))].sort((a,b)=>a.localeCompare(b));$('#lg-p').innerHTML='<option value="">All</option>'+ks.map(x=>'<option>'+esc(x)+'</option>').join('')};
    fillP();$('#lg-k').onchange=fillP;
    $('#lg-go').onclick=()=>{const k=$('#lg-k').value,p=$('#lg-p').value,bk=ledgerBook(k,p);if(!bk)return toast('No trips for this selection');saveFile(bk,'TripBook_Ledger_'+k+(p?'_'+p.replace(/[^A-Za-z0-9]+/g,'_'):'_All')+'_'+stamp()+'.xlsx',XMIME)}}
+  $('#bl-go').onclick=()=>{const bk=bankLedgerBook();if(!bk)return toast('No bank entries');saveFile(bk,'TripBook_BankLedger_'+stamp()+'.xlsx',XMIME)};
   $('#x-xls').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');saveFile(makeXLSX(l),'TripBook_'+stamp()+'.xlsx',XMIME)};
   $('#x-csv').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');saveFile(makeCSV(l),'TripBook_'+stamp()+'.csv','text/csv')};
   $('#x-share').onclick=()=>{const l=rangeTrips();if(!l.length)return toast('No data');download(makeXLSX(l),'TripBook_'+stamp()+'.xlsx')};
@@ -1061,6 +1063,21 @@ function makeXLSX(list){
 function ledKey(t,k){
   const v=k==='co'?cliName(t):k==='tr'?t.tname:k==='ba'?(t.tripSource==='BA'?t.ba:'Direct (no B.A)'):k==='term'?t.from:k==='from'?(master.termPlace[t.from]||t.from):t.vehicle;
   return String(v||'(not set)').trim()||'(not set)';
+}
+function bankLedgerBook(){
+  const f=($('#x-from')||{}).value||'',to=($('#x-to')||{}).value||'';
+  const all=ledgerRows(),before=f?all.filter(r=>r.date<f):[],inR=all.filter(r=>(!f||r.date>=f)&&(!to||r.date<=to));
+  if(!inR.length&&!before.length&&!num(db.settings.openAmt))return null;
+  const open=before.length?before[before.length-1].bal:num(db.settings.openAmt);
+  const H=['Date','Type','Party / Remarks','Ref / UTR','Received (in)','Paid (out)','Balance'];
+  const rows=[],OUT=r=>!LIN(r.type);
+  const o=['','Opening balance','','','','',open];o._b=1;rows.push(o);
+  let ti=0,to2=0;
+  inR.forEach(r=>{const inn=LIN(r.type);if(inn)ti=r2(ti+r.amt);else to2=r2(to2+r.amt);
+    rows.push([fmtD(r.date),LT[r.type],r.remarks||'',r.ref||'',inn?r.amt:'',inn?'':r.amt,r.bal])});
+  const close=inR.length?inR[inR.length-1].bal:open;
+  const t=['','TOTAL / Closing balance','','',ti,to2,close];t._b=1;rows.push(t);
+  return makeBook([{name:'Bank Ledger',head:H,rows,w:18}]);
 }
 function ledgerBook(k,party){
   const f=($('#x-from')||{}).value||'',to=($('#x-to')||{}).value||'';
@@ -2417,7 +2434,7 @@ function syncCardWire(){
 init();
 show('home');
 syncBoot();
-window.__tb={syncNow,syRun,syBody,syHash,syMeta,SY,ledgerBook,ledKey,makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
+window.__tb={bankLedgerBook,syncNow,syRun,syBody,syHash,syMeta,SY,ledgerBook,ledKey,makeXLSX,tdsSummary,ask,closeModal,invPDF,viewInvoice,get trips(){return trips},get db(){return db},calc,idleList,generateInvoices,nextNo,invCalc,inWords,ledgerRows,accTotals,aRange,allocate,setStage,syncPay,migrateTrip,STAGES};
 })();
 </script>
 </body>
